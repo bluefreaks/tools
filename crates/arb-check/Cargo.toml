@@ -1,0 +1,16 @@
+[package]
+name = "arb-check"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Check Flutter ARB catalogs against required locales and template keys"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", default-features = false, features = ["derive", "std", "help", "usage", "error-context"] }
+glob = "0.3"
+roxmltree = "0.21"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+yaml_serde = "0.10"
