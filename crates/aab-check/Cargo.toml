@@ -1,0 +1,15 @@
+[package]
+name = "aab-check"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Check 16 KiB ELF alignment in Android App Bundles"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+flate2 = { version = "1.1.11", default-features = false, features = ["miniz_oxide"] }
+object = { version = "0.41.1", default-features = false, features = ["elf", "read_core", "unaligned"] }
+oem_cp = "2.1.2"
+rawzip = "0.5.3"

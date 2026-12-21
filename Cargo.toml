@@ -1,12 +1,16 @@
 [workspace]
-members = ["crates/arb-check"]
+members = ["crates/arb-check", "crates/aab-check"]
 resolver = "3"
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license = "MIT"
 publish = false
 
 [profile.release]
 strip = true
+
+[workspace.dependencies]
+anyhow = "1"
+clap = { version = "4", default-features = false, features = ["derive", "std", "help", "usage", "error-context"] }

@@ -22,6 +22,16 @@ cargo run --locked -p arb-check -- --locales examples/locales.xml examples/l10n.
 | 1 | 必須の ARB ファイルまたは翻訳キーが不足している |
 | 2 | 引数や入力に不備がある、または設定ファイルが一つも見つからない |
 
+## aab-check
+
+Android App Bundle に含まれる `arm64-v8a` と `x86_64` の共有ライブラリを読み、16 KiB ページで使うための ELF セグメントの配置を検査します。APK の ZIP アラインメントや実機での動作は別途確認してください。
+
+```sh
+aab-check application.aab
+```
+
+成功時はライブラリごとに LOAD の最小アラインメントと GNU_RELRO の判定を出力します。対象ライブラリがない場合、同じパスが重複する場合、アーカイブやライブラリに不備がある場合は失敗します。
+
 ## 配布
 
 ルートの `Cargo.toml` でワークスペースのバージョンを上げると、`main` の検証後に GitHub Actions が Linux と macOS の ARM64 版と x86_64 版を [Releases](https://github.com/bluefreaks/tools/releases) に公開します。公開した版は変更できません。修正は次の版で配布します。
