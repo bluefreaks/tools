@@ -11,5 +11,6 @@ Reduce what people must remember, repeat, and maintain as BLUE FREAKS grows.
 ## Keep changes local
 
 - Callers own product policy, paths, input selection, scheduling, report destinations, and version pins. Moving files alone should never require a tools release.
-- Each CLI owns processing, diagnostics, and its [documented contract](README.md). Update [release packaging](.github/workflows/ci.yml) when adding, renaming, or removing a binary.
+- Each CLI owns processing and diagnostics. Document usage, limits, and exit status in its crate README. Add only a one-line description and link to the [root index](README.md).
+- Update [release packaging](.github/workflows/ci.yml) when adding, renaming, or removing a binary. To publish a fix, bump the workspace version in [Cargo.toml](Cargo.toml). Published releases are immutable.
 - Verify input coverage independently. A passing check says nothing about files the caller skipped. When changing or replacing a command, compare output and exit status on valid, missing, and malformed inputs.
