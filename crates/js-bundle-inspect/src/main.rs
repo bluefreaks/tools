@@ -7,7 +7,6 @@ use std::{
 
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
-use flate2::{Compression, write::GzEncoder};
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{ImportExpression, Statement};
 use oxc_ast_visit::Visit;
@@ -17,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use walkdir::WalkDir;
 
 #[derive(Parser)]
-#[command(about = "Inspect JavaScript bundle sources, evaluation order, and size")]
+#[command(about = "Inspect JavaScript bundle sources and evaluation order")]
 struct Args {
     #[command(subcommand)]
     command: Command,
@@ -50,8 +49,6 @@ struct SourceMap {
 #[serde(rename_all = "camelCase")]
 struct Analysis {
     startup_order: Vec<PathBuf>,
-    raw: usize,
-    gzip: usize,
     sources: BTreeMap<PathBuf, Vec<PathBuf>>,
 }
 
@@ -100,18 +97,8 @@ fn analyze(directory: &Path, entry: &Path) -> Result<Analysis> {
         "Missing JavaScript entry: {}",
         entry.display()
     );
-    let startup_order = evaluation_order(entry, &code)?;
-    let mut gzip = GzEncoder::new(Vec::new(), Compression::default());
-    let mut raw = 0;
-    for chunk in &startup_order {
-        let content = code.get(chunk).context("Missing startup chunk")?;
-        gzip.write_all(content.as_bytes())?;
-        raw += content.len();
-    }
     Ok(Analysis {
-        startup_order,
-        raw,
-        gzip: gzip.finish()?.len(),
+        startup_order: evaluation_order(entry, &code)?,
         sources,
     })
 }

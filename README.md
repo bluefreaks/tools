@@ -26,7 +26,7 @@ BLUE FREAKS の開発・運用で使うコマンドラインツール集です�
 | 過去の Git リビジョンでコマンドを実行して結果を記録する | [`git-replay-fixture`](crates/git-replay-fixture/README.md) |
 | 差分に応じて検証を実行し、検証したリビジョンを記録する | [`git-task-run`](crates/git-task-run/README.md) |
 | 依存キャッシュを共有して作業ツリーごとに Gradle を実行する | [`gradle-cache-test`](crates/gradle-cache-test/README.md) |
-| JavaScript の依存関係、評価順、起動時のサイズを調べる | [`js-bundle-inspect`](crates/js-bundle-inspect/README.md) |
+| JavaScript の依存関係、評価順、ソースマップを調べる | [`js-bundle-inspect`](crates/js-bundle-inspect/README.md) |
 | ログやテスト結果から機密値を除いて記録する | [`log-evidence`](crates/log-evidence/README.md) |
 | SQL マイグレーションの追加順を Git の履歴と照合する | [`migration-order-check`](crates/migration-order-check/README.md) |
 | CI の OIDC トークンを使って HTTPS リクエストを送る | [`oidc-request`](crates/oidc-request/README.md) |
