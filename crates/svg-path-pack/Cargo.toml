@@ -1,0 +1,15 @@
+[package]
+name = "svg-path-pack"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Pack absolute SVG curves into compact Dart path constants"
+
+[dependencies]
+anyhow.workspace = true
+base64 = "0.22"
+clap.workspace = true
+roxmltree = "0.21"
+svgtypes = "0.16"
+tempfile = "3"

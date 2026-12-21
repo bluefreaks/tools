@@ -1,0 +1,11 @@
+[package]
+name = "git-task-run"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+serde_json = "1"

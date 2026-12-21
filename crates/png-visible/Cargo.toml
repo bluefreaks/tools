@@ -1,0 +1,11 @@
+[package]
+name = "png-visible"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+png = "0.18.1"

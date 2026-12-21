@@ -1,0 +1,11 @@
+[package]
+name = "webp-frames-check"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+image-webp = "0.2.5"

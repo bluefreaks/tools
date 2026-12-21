@@ -18,7 +18,7 @@ defaults:
 jobs:
   check:
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 15
+    timeout-minutes: 45
     permissions:
       contents: read
     outputs:
@@ -48,6 +48,8 @@ jobs:
         with:
           tool: cargo-about@0.9.3
           fallback: none
+      - run: cargo fetch --locked
+        if: steps.version.outputs.tag != ''
       - run: cargo about generate --locked --offline licenses.hbs -o THIRD_PARTY.txt
         if: steps.version.outputs.tag != ''
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -61,7 +63,7 @@ jobs:
   package:
     needs: check
     if: needs.check.outputs.tag != ''
-    timeout-minutes: 20
+    timeout-minutes: 60
     permissions:
       contents: read
     strategy:
@@ -95,7 +97,7 @@ jobs:
             "$bin/$command" --help > /dev/null
           done
           "$bin/arb-check" --locales examples/locales.xml examples/l10n.yaml
-          tar -czf "tools-$TARGET.tar.gz" LICENSE THIRD_PARTY.txt README.md crates/*/README.md examples -C "$bin" "${binaries[@]}"
+          COPYFILE_DISABLE=1 tar -czf "tools-$TARGET.tar.gz" LICENSE THIRD_PARTY.txt README.md crates/*/README.md examples -C "$bin" "${binaries[@]}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: ${{ matrix.target }}

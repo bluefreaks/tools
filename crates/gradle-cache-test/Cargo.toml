@@ -1,0 +1,13 @@
+[package]
+name = "gradle-cache-test"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+libc = "0.2"
+shared-cache = { path = "../shared-cache" }
+signal-hook = "0.4"

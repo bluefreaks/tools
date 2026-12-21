@@ -1,0 +1,13 @@
+[package]
+name = "classifier-metrics"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Compute binary classification metrics for grouped predictions"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

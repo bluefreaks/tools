@@ -1,0 +1,16 @@
+[package]
+name = "raster-matte"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Build and verify WebP texture sets from paired background renders"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+minijinja = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"

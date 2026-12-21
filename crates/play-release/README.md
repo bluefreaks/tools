@@ -1,0 +1,19 @@
+# play-release
+
+Google Play の既存の edit API を使って AAB を登録し、指定トラックへの配信を確認する。入力に使うアプリ、トラック、版、言語、更新内容と実行時の承認は呼び出し元が指定する。アクセストークンは `GOOGLE_PLAY_ACCESS_TOKEN` または `--token-env` で指定する環境変数から読む。
+
+```sh
+play-release publish --package-name example.app --version-code 42 \
+  --release-name '1.2.0 (42)' --locale ja-JP --release-notes-file notes.txt \
+  --bundle signed.aab --sha256 "$EXPECTED_DIGEST" \
+  --track internal --track beta --protected-track production
+
+play-release promote --package-name example.app --version-code 42 \
+  --release-name '1.2.0 (42)' --locale ja-JP --release-notes-file notes.txt \
+  --track production --mode submit --rollout-fraction 0.1 --dry-run
+```
+
+- `publish` は指定の SHA-256 のみを採用する。全トラックが採用済みの場合は edit を適用せずに閉じる。保護対象のトラックが審査中の場合はテストトラックの変更を適用しない。
+- `promote` は `stage`、`submit`、`release` に対応する。 `release` は進行中の段階的配信を完了する。 `--dry-run` でも版の照合に一時的な edit が必要になる。edit は適用しない。
+- 成功時は標準出力に JSON の結果を出力する。失敗時は標準エラーに診断を出し、終了コード 1 を返す。CLI の引数エラーは 2。
+- 同一アプリへの変更は呼び出し元で直列化する。作業中の edit は Play Console や別の API 利用者による操作の影響を受ける。変更を適用できたか不明な場合は、同じ入力で状態を読み直して再実行できる。

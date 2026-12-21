@@ -1,0 +1,22 @@
+[package]
+name = "osm-place-catalog"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+geo = { version = "0.34", default-features = false }
+geojson = { version = "1", features = ["geo-types"] }
+icu_casemap = "2"
+indexmap = "2"
+osmpbf = "0.3"
+regex = "1"
+rstar = "0.14"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+sha2 = "0.10"
+tempfile = "3"
+unicode-normalization = "0.1"

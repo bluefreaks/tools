@@ -1,0 +1,13 @@
+[package]
+name = "tracked-file-run"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+serde = "1"
+toml = "1"
+yaml_serde = "0.10"

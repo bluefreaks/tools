@@ -1,0 +1,15 @@
+[package]
+name = "openapi-contract"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Prepare OpenAPI contracts for typed clients"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+percent-encoding = "2"
+serde_json = { version = "1", features = ["preserve_order"] }
+tempfile = "3"
+sha2 = "0.10"

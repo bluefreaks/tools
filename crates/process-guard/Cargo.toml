@@ -1,0 +1,12 @@
+[package]
+name = "process-guard"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+libc = "0.2"
+rustix = { version = "1", features = ["fs", "net", "process"] }

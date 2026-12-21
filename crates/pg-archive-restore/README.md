@@ -1,0 +1,14 @@
+# pg-archive-restore
+
+PostgreSQL アーカイブの復元対象を一覧から絞り、復元前後の SQL と合わせて一つのトランザクションで実行します。
+
+```sh
+pg-archive-restore prepare --archive snapshot.dump \
+  --exclude '^[0-9]+; [0-9]+ [0-9]+ EXTENSION - ' --output restore.list
+pg-archive-restore restore --archive snapshot.dump --list restore.list \
+  --before-sql 'SET LOCAL lock_timeout = 1000;' --after-sql 'SELECT 1;'
+```
+
+`pg_restore` と `psql` が必要です。接続先の PostgreSQL URL を `PGDATABASE` に設定します。アーカイブと前後の SQL には、信頼できる入力を使用してください。前後の SQL は同じトランザクション内で実行可能な文にしてください。
+
+成功で終了コード 0、復元・入出力エラーで 1、引数エラーで 2 を返します。詳細は `--help` を参照してください。
