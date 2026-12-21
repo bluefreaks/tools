@@ -1,20 +1,20 @@
 # arb-check
 
-Flutter の ARB ファイルをテンプレートと照合し、必須言語のファイルや翻訳キーの不足を報告します。翻訳文の内容は検査しません。
+Flutter の ARB ファイルと翻訳キーの不足を調べます。`examples/` があるディレクトリで次の例を実行できます。
 
 ```sh
-arb-check --locales locales.xml 'packages/*/l10n.yaml'
+arb-check --locales examples/locales.xml examples/l10n.yaml
 ```
-
-`--locales` には必須言語を定義した Android の `locale-config` XML を指定します。続けて Flutter の設定ファイルを複数指定できます。パターンはシェルが展開しないよう引用符で囲みます。
 
 ## 検査範囲
 
-各 `l10n.yaml` の `arb-dir` と `template-arb-file` が翻訳の場所と比較の基準を決めます。必須言語に加え、テンプレートと同じ接頭辞を持つ他の言語の ARB ファイルも検査します。
+必須言語は `--locales` に渡す [Android の `locale-config` XML](../../examples/locales.xml) で指定します。[Flutter の設定ファイル](../../examples/l10n.yaml) は複数指定できます。パターンは `'packages/*/l10n.yaml'` のように引用符で囲みます。
 
-各ファイルにテンプレートのキーが必要です。親言語から継承できるキーも、省略すると不足として扱います。`@` で始まるメタデータは比較から除きます。
+設定ファイルが 1 件でも見つかると、一致しないパターンがあっても検査を続けます。全パッケージが検査対象に含まれるかは別途確認してください。
 
-複数のパターンのうち一つでも一致すれば、他のパターンに一致するファイルがなくても検査を続けます。必要なパッケージがすべて対象に含まれるかは呼び出し側で確認してください。
+各設定の `arb-dir` 内で、必須言語に加えて `template-arb-file` と同じ接頭辞の ARB も検査します。上の例では [`labels_ja.arb`](../../examples/messages/labels_ja.arb) を基準に、必須の [`labels_en.arb`](../../examples/messages/labels_en.arb) と他の `labels_*.arb` を照合します。
+
+親言語から継承できるキーも各ファイルに必要です。`@` で始まるメタデータと翻訳文の内容は検査しません。
 
 ## 終了コード
 
@@ -22,16 +22,6 @@ arb-check --locales locales.xml 'packages/*/l10n.yaml'
 | --- | --- |
 | 0 | 検査対象に不足なし。出力なし |
 | 1 | 必須の ARB ファイルまたは翻訳キーが不足 |
-| 2 | 引数や入力が不正、テンプレートを読み込めない、または設定ファイルが一つも見つからない |
+| 2 | 引数や入力が不正、テンプレートを読み込めない、または一致する設定が 0 件 |
 
-診断は標準エラー出力に書き出します。不足と入力エラーが両方ある場合は `2` を返します。
-
-## サンプルで試す
-
-リポジトリのルートで次のコマンドを実行すると、終了コードは `0` です。
-
-```sh
-cargo run --locked -p arb-check -- --locales examples/locales.xml examples/l10n.yaml
-```
-
-[英語のサンプル](../../examples/messages/labels_en.arb) から `greeting` を削除して再実行すると、ファイル名と不足したキーを報告し、`1` を返します。
+不足やエラーは標準エラー出力に表示します。不足と入力エラーが重なる場合は `2` を返します。
