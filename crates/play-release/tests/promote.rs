@@ -235,11 +235,15 @@ fn release(version: i64, status: &str, fraction: Option<f64>) -> (i64, String, O
 
 #[test]
 fn stage_adds_a_draft_without_changing_what_is_served() {
-    let play = Play::new(&[("41", "completed", None)]);
+    let play = Play::new(&[("41", "completed", None), ("42", "inProgress", Some(0.1))]);
     assert_eq!(play.accepts("43", "stage", &[])["outcome"], "staged");
     assert_eq!(
         play.live(),
-        [release(41, "completed", None), release(43, "draft", None)]
+        [
+            release(41, "completed", None),
+            release(42, "inProgress", Some(0.1)),
+            release(43, "draft", None),
+        ]
     );
 }
 
@@ -247,11 +251,58 @@ fn stage_adds_a_draft_without_changing_what_is_served() {
 fn an_unresolved_rejection_allows_only_a_held_draft() {
     let play = Play::new(&[("41", "completed", None), ("42", "inProgress", Some(0.1))]);
     play.track.lock().unwrap().rejected = true;
-    let message = play.refuses("43", "submit", &[]);
-    assert!(message.contains("rejected"), "{message}");
-    assert!(message.contains("Publishing overview"), "{message}");
+    for (version, mode) in [("43", "submit"), ("42", "halt"), ("42", "release")] {
+        let message = play.refuses(version, mode, &[]);
+        assert!(message.contains("rejected"), "{mode}: {message}");
+        assert!(message.contains("Publishing overview"), "{mode}: {message}");
+    }
 
     let staged = play.accepts("43", "stage", &[]);
     assert_eq!(staged["changesNotSentForReview"], true);
     assert!(play.live().contains(&release(43, "draft", None)));
+}
+
+#[test]
+fn the_first_release_on_a_track_must_reach_everyone() {
+    let play = Play::new(&[]);
+    for (mode, extra) in [
+        ("stage", &["--rollout-fraction", "0.1"][..]),
+        ("submit", &["--rollout-fraction", "0.1"]),
+        ("submit", &["--rollout-fraction", "0.1", "--dry-run"]),
+    ] {
+        let message = play.refuses("41", mode, extra);
+        assert!(message.contains("--rollout-fraction 1.0"), "{message}");
+    }
+    play.accepts("41", "submit", &["--rollout-fraction", "1.0"]);
+    assert_eq!(play.live(), [release(41, "completed", None)]);
+}
+
+#[test]
+fn a_staged_rollout_can_be_halted_resumed_raised_and_completed() {
+    let play = Play::new(&[("41", "completed", None), ("42", "inProgress", Some(0.1))]);
+    let rollout = |status, fraction| {
+        [
+            release(41, "completed", None),
+            release(42, status, Some(fraction)),
+        ]
+    };
+
+    let planned = play.accepts("42", "halt", &["--dry-run"]);
+    assert_eq!(planned["outcome"], "planned");
+    assert_eq!(play.live(), rollout("inProgress", 0.1));
+
+    assert_eq!(play.accepts("42", "halt", &[])["outcome"], "halted");
+    assert_eq!(play.live(), rollout("halted", 0.1));
+    let repeated = play.accepts("42", "halt", &[]);
+    assert_eq!(repeated["outcome"], "already-halted");
+    play.refuses("42", "release", &[]);
+
+    play.accepts("42", "submit", &["--rollout-fraction", "0.1"]);
+    assert_eq!(play.live(), rollout("inProgress", 0.1));
+    play.accepts("42", "submit", &["--rollout-fraction", "0.5"]);
+    assert_eq!(play.live(), rollout("inProgress", 0.5));
+
+    play.accepts("42", "release", &[]);
+    assert_eq!(play.live(), [release(42, "completed", None)]);
+    play.refuses("42", "halt", &[]);
 }

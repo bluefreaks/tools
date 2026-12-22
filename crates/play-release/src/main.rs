@@ -43,7 +43,7 @@ enum Command {
         #[arg(long)]
         protected_track: String,
     },
-    /// Stage, submit or complete rollout for an already uploaded bundle.
+    /// Stage, submit, halt or complete rollout for an already uploaded bundle.
     Promote {
         #[command(flatten)]
         release: ReleaseArgs,
@@ -76,6 +76,7 @@ struct ReleaseArgs {
 enum Mode {
     Stage,
     Submit,
+    Halt,
     Release,
 }
 
@@ -84,6 +85,7 @@ impl Mode {
         match self {
             Self::Stage => "stage",
             Self::Submit => "submit",
+            Self::Halt => "halt",
             Self::Release => "release",
         }
     }
@@ -380,10 +382,10 @@ impl Promotion<'_> {
             let track = play.track(&id, self.track)?;
             let mut releases = track.releases.unwrap_or_default();
             let matching = summaries.iter().find(|s| s.contains(ver));
-            if self.mode == Mode::Release {
-                self.complete(&id, &mut releases)
-            } else {
-                self.stage_or_submit(&id, &mut releases, matching)
+            match self.mode {
+                Mode::Stage | Mode::Submit => self.stage_or_submit(&id, &mut releases, matching),
+                Mode::Halt => self.end_rollout(&id, &mut releases, "halted"),
+                Mode::Release => self.end_rollout(&id, &mut releases, "completed"),
             }
         })();
         if result.is_err() {
@@ -402,7 +404,7 @@ impl Promotion<'_> {
         })
     }
 
-    fn complete(&self, id: &str, releases: &mut [Release]) -> Result<Value> {
+    fn end_rollout(&self, id: &str, releases: &mut Vec<Release>, status: &str) -> Result<Value> {
         let release = releases
             .iter_mut()
             .find(|item| item.contains(&self.release.version_code))
@@ -412,10 +414,10 @@ impl Promotion<'_> {
                     self.release.version_code, self.track
                 )
             })?;
-        if release.status_is("completed") {
+        if release.status_is(status) {
             self.play.remove_edit(id);
-            let mut receipt = self.receipt("already-completed");
-            receipt["status"] = json!("completed");
+            let mut receipt = self.receipt(&format!("already-{status}"));
+            receipt["status"] = json!(status);
             return Ok(receipt);
         }
         ensure!(
@@ -425,11 +427,14 @@ impl Promotion<'_> {
             self.release.version_code,
             release.status.as_deref().unwrap_or("missing")
         );
-        let mut receipt = self.receipt(if self.dry_run { "planned" } else { "completed" });
-        receipt["status"] = json!("completed");
+        let mut receipt = self.receipt(if self.dry_run { "planned" } else { status });
+        receipt["status"] = json!(status);
         if self.dry_run {
             self.play.remove_edit(id);
             return Ok(receipt);
+        }
+        if status == "completed" {
+            releases.retain(|item| !item.status_is("completed"));
         }
         for release in releases
             .iter_mut()
@@ -443,8 +448,10 @@ impl Promotion<'_> {
                     .metadata
                     .insert("releaseNotes".into(), notes.clone());
             }
-            release.metadata.remove("userFraction");
-            release.status = Some("completed".into());
+            if status == "completed" {
+                release.metadata.remove("userFraction");
+            }
+            release.status = Some(status.into());
             release.version_codes = Some(vec![self.release.version_code.clone()]);
         }
         self.play.update_track(id, self.track, releases)?;
@@ -465,9 +472,12 @@ impl Promotion<'_> {
         } else {
             "completed"
         };
-        let exists = releases
-            .iter()
-            .any(|item| item.contains(&self.release.version_code) && item.status_is(desired));
+        let fraction = (desired == "inProgress").then_some(self.fraction);
+        let exists = releases.iter().any(|item| {
+            item.contains(&self.release.version_code)
+                && item.status_is(desired)
+                && item.metadata.get("userFraction").and_then(Value::as_f64) == fraction
+        });
         if self.mode == Mode::Submit
             && exists
             && let Some(existing) =
@@ -479,7 +489,14 @@ impl Promotion<'_> {
             receipt["releaseLifecycleState"] = json!(existing.release_lifecycle_state);
             return Ok(receipt);
         }
-        let fraction = (desired == "inProgress").then_some(self.fraction);
+        ensure!(
+            self.fraction >= 1.0
+                || releases.iter().any(|item| {
+                    item.status_is("completed") && !item.contains(&self.release.version_code)
+                }),
+            "The {} track has no earlier completed release, and Google Play does not allow a staged rollout for the first release on a track. Use --rollout-fraction 1.0",
+            self.track
+        );
         let payload = new_release(self.release, desired, self.notes.clone(), fraction);
         if self.dry_run {
             self.play.remove_edit(id);
@@ -488,9 +505,12 @@ impl Promotion<'_> {
             return Ok(receipt);
         }
         releases.retain(|item| {
-            desired != "completed"
-                && item.status_is("completed")
-                && !item.contains(&self.release.version_code)
+            !item.contains(&self.release.version_code)
+                && match desired {
+                    "draft" => !item.status_is("draft"),
+                    "inProgress" => item.status_is("completed"),
+                    _ => false,
+                }
         });
         releases.push(payload);
         let updated = self.play.update_track(id, self.track, releases)?;
@@ -557,7 +577,7 @@ fn run(cli: Cli) -> Result<Value> {
             rollout_fraction,
             dry_run,
         } => {
-            let notes = note(&release, mode != Mode::Release)?;
+            let notes = note(&release, matches!(mode, Mode::Stage | Mode::Submit))?;
             let fraction = fraction(&rollout_fraction)?;
             ensure!(!track.is_empty(), "missing track");
             let play = Play::new(cli.api_origin, &release.package_name, &cli.token_env)?;
