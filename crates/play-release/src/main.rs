@@ -495,13 +495,16 @@ impl Promotion<'_> {
         releases.push(payload);
         let updated = self.play.update_track(id, self.track, releases)?;
         require_updated(updated, self.track, self.release, desired)?;
-        self.play.commit(id, self.mode == Mode::Stage, || false)?;
+        let held = self.play.commit(id, desired == "draft", || false)?;
         let mut receipt = self.receipt(if self.mode == Mode::Stage {
             "staged"
         } else {
             "submitted"
         });
         receipt["status"] = json!(desired);
+        if held {
+            receipt["changesNotSentForReview"] = json!(true);
+        }
         if let Some(fraction) = fraction {
             receipt["userFraction"] = json!(fraction);
         }

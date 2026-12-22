@@ -1,6 +1,6 @@
 use std::{env, fmt, net::IpAddr, thread, time::Duration};
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
@@ -10,6 +10,7 @@ use ureq::{
 };
 
 pub const DEFAULT_ORIGIN: &str = "https://androidpublisher.googleapis.com";
+const REVIEW_REFUSED: &str = "Google Play cannot send changes for review through the API while a rejected submission is unresolved, so nothing was changed. Make this change in Play Console and send it for review from Publishing overview, then run the command again";
 
 #[derive(Debug)]
 struct RequestError {
@@ -329,42 +330,51 @@ impl Play {
     pub fn commit(
         &self,
         id: &str,
-        hold_review: bool,
+        hold_if_refused: bool,
         reconcile: impl FnOnce() -> bool,
-    ) -> Result<()> {
-        let review = if hold_review {
-            "changesNotSentForReview=true&"
-        } else {
-            ""
-        };
-        let path = format!("/edits/{id}:commit?{review}changesInReviewBehavior=ERROR_IF_IN_REVIEW");
+    ) -> Result<bool> {
+        let mut held = false;
         let mut first_error = None;
-        for attempt in 0..=3 {
+        for attempt in 0.. {
+            let hold = if held {
+                "changesNotSentForReview=true&"
+            } else {
+                ""
+            };
+            let path =
+                format!("/edits/{id}:commit?{hold}changesInReviewBehavior=ERROR_IF_IN_REVIEW");
             let error = match self.json::<Edit>("commit", Method::POST, &path, None) {
                 Ok(edit) => {
                     ensure!(segment(&edit.id) == id, "edit id mismatch");
-                    return Ok(());
+                    return Ok(held);
                 }
                 Err(error) => error,
             };
             let Some(request) = error.downcast_ref::<RequestError>() else {
                 return Err(error);
             };
+            if !held && request.detail.contains("changesNotSentForReview") {
+                if !hold_if_refused {
+                    return Err(error.context(REVIEW_REFUSED));
+                }
+                held = true;
+                continue;
+            }
             let possibly_applied = attempt > 0 && matches!(request.status, Some(400 | 404 | 409));
             if !request.retryable && !possibly_applied {
                 return Err(error);
             }
             first_error.get_or_insert(error);
-            if possibly_applied || attempt == 3 {
+            if possibly_applied || attempt >= 3 {
                 return if reconcile() {
-                    Ok(())
+                    Ok(held)
                 } else {
                     Err(first_error.context("missing commit error")?)
                 };
             }
             thread::sleep(self.retry_delay);
         }
-        bail!("commit retries exhausted")
+        unreachable!("commit returns once its retries run out")
     }
 }
 

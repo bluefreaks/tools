@@ -14,6 +14,7 @@ play-release promote --package-name example.app --version-code 42 \
 ```
 
 - `publish` は指定の SHA-256 のみを採用する。全トラックが採用済みの場合は edit を適用せずに閉じる。保護対象のトラックが審査中の場合はテストトラックの変更を適用しない。
+- 却下された審査が未解決の間、Google Play は API から審査に送る変更を拒否する。`stage` は審査に送らない下書きとして登録し、結果に `changesNotSentForReview` を付ける。ほかの操作は edit を適用せずに失敗し、Play Console で必要な対応を示す。
 - `promote` は `stage`、`submit`、`release` に対応する。 `release` は進行中の段階的配信を完了する。 `--dry-run` でも版の照合に一時的な edit が必要になる。edit は適用しない。
 - 成功時は標準出力に JSON の結果を出力する。失敗時は標準エラーに診断を出し、終了コード 1 を返す。CLI の引数エラーは 2。
 - 同一アプリへの変更は呼び出し元で直列化する。作業中の edit は Play Console や別の API 利用者による操作の影響を受ける。変更を適用できたか不明な場合は、同じ入力で状態を読み直して再実行できる。
