@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeSet,
     env,
     ffi::OsString,
     fs::{self, OpenOptions},
@@ -79,6 +80,22 @@ struct Plan {
     resource_drift: Vec<Change>,
 }
 
+impl Plan {
+    /// Whether applying this plan would undo any part of an out-of-band change. Attributes that
+    /// only the provider sets, such as a job's execution count, change without an operator.
+    fn reverts(&self, drift: &Change) -> bool {
+        self.resource_changes
+            .iter()
+            .filter(|planned| planned.address == drift.address && planned.mutates())
+            .any(
+                |planned| match (drift.change.changed(), planned.change.changed()) {
+                    (Some(drifted), Some(planned)) => !drifted.is_disjoint(&planned),
+                    _ => true,
+                },
+            )
+    }
+}
+
 #[derive(Deserialize)]
 struct Change {
     mode: String,
@@ -90,6 +107,23 @@ struct Change {
 struct Actions {
     actions: Vec<Action>,
     before: Option<Value>,
+    after: Option<Value>,
+}
+
+impl Actions {
+    /// Top-level attributes whose known values differ, or `None` when the object is created or
+    /// destroyed. Terraform omits values it learns only after applying from `after`.
+    fn changed(&self) -> Option<BTreeSet<&str>> {
+        let before = self.before.as_ref()?.as_object()?;
+        let after = self.after.as_ref()?.as_object()?;
+        Some(
+            after
+                .keys()
+                .filter(|key| before.get(*key) != after.get(*key))
+                .map(String::as_str)
+                .collect(),
+        )
+    }
 }
 
 #[derive(Deserialize)]
@@ -162,7 +196,7 @@ fn plan_exit(args: &Args) -> Result<u8> {
     let mut command = terraform(args);
     command.arg("plan");
     if args.mode == Mode::Drift {
-        command.args(["-refresh-only", "-lock=false", "-json"]);
+        command.args(["-lock=false", "-json"]);
     }
     command
         .arg("-detailed-exitcode")
@@ -216,9 +250,14 @@ fn report_drift(args: &Args, plan: Plan) -> Result<()> {
     let rows: Vec<_> = plan
         .resource_drift
         .iter()
-        .filter(|change| change.mutates())
+        .filter(|drift| drift.mutates() && plan.reverts(drift))
         .collect();
     let count = rows.len();
+    let addresses = rows
+        .iter()
+        .map(|row| row.address.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
     let mut summary = format!(
         "### Terraform drift ({})\n\n- Out-of-band drift: `{count}`\n- Manifest parity: `{parity}`",
         args.environment
@@ -265,7 +304,7 @@ fn report_drift(args: &Args, plan: Plan) -> Result<()> {
     if count > 0 || parity == "mismatch" {
         set_output(args, "drift_detected", true)?;
         bail!(
-            "Terraform drift in {} (drift={count}, manifest={parity})",
+            "Terraform drift in {} (drift={count}, manifest={parity}) {addresses}",
             args.environment
         );
     }
