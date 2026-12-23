@@ -1,7 +1,7 @@
 use std::{
     env,
     fs::File,
-    io::{self, BufRead, BufReader, Write},
+    io::{BufRead, BufReader, BufWriter, Read, Write},
     path::PathBuf,
     process::{Child, Command, ExitStatus, Stdio},
 };
@@ -153,7 +153,7 @@ fn connection(database: &str) -> Result<Connection> {
 }
 
 fn print_diagnostics(file: File, secrets: &[String]) -> Result<()> {
-    use std::io::{Read, Seek, SeekFrom};
+    use std::io::{Seek, SeekFrom};
     let mut file = file;
     file.seek(SeekFrom::Start(0))?;
     const LIMIT: usize = 2048;
@@ -189,6 +189,91 @@ fn diagnostic_prefix(bytes: &[u8], limit: usize, secrets: &[String]) -> Vec<u8> 
     output
 }
 
+/// Entries sent before reading results. Bounds the unread results so neither side blocks.
+const BATCH_ENTRIES: usize = 200;
+
+fn restrict_key() -> Result<String> {
+    let mut bytes = [0; 16];
+    File::open("/dev/urandom")
+        .and_then(|mut source| source.read_exact(&mut bytes))
+        .context("generate the psql restriction key")?;
+    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+/// Forwards a pg_restore script, sending everything except table data in psql pipelines, so
+/// that a distant server costs a round trip per batch instead of one per statement.
+fn replay(mut script: impl BufRead, output: &mut impl Write, key: &str) -> Result<()> {
+    let mut line = Vec::new();
+    let mut after_comment_marker = false;
+    let mut pipelined = None;
+    while next_line(&mut script, &mut line)? {
+        if after_comment_marker {
+            let schema_entry = line.starts_with(b"-- Name: ");
+            let batch_ends = line.starts_with(b"-- Data for Name: ")
+                || line.starts_with(b"-- PostgreSQL database dump complete")
+                || (schema_entry && pipelined == Some(BATCH_ENTRIES));
+            if batch_ends && pipelined.take().is_some() {
+                // psql exits successfully after a pipelined error; this statement then fails.
+                write!(
+                    output,
+                    "\\unrestrict {key}\n\\endpipeline\n\\restrict {key}\nSELECT 1;\n"
+                )?;
+            }
+            if schema_entry {
+                if pipelined.is_none() {
+                    write!(
+                        output,
+                        "\\unrestrict {key}\n\\startpipeline\n\\restrict {key}\n"
+                    )?;
+                }
+                pipelined = Some(pipelined.unwrap_or(0) + 1);
+            }
+        }
+        if line.starts_with(b"COPY ") && line.ends_with(b" FROM stdin;\n") {
+            forward_table_data(&mut script, output, &mut line)?;
+            after_comment_marker = false;
+            continue;
+        }
+        after_comment_marker = line == b"--\n";
+        output.write_all(&line)?;
+    }
+    Ok(())
+}
+
+/// Forwards one COPY, or nothing when the table is empty.
+fn forward_table_data(
+    script: &mut impl BufRead,
+    output: &mut impl Write,
+    line: &mut Vec<u8>,
+) -> Result<()> {
+    let copy = line.clone();
+    ensure!(
+        next_line(script, line)?,
+        "pg_restore ended inside table data"
+    );
+    if line == b"\\.\n" {
+        return Ok(());
+    }
+    output.write_all(&copy)?;
+    while line != b"\\.\n" {
+        output.write_all(line)?;
+        ensure!(
+            next_line(script, line)?,
+            "pg_restore ended inside table data"
+        );
+    }
+    output.write_all(line)?;
+    Ok(())
+}
+
+fn next_line(script: &mut impl BufRead, line: &mut Vec<u8>) -> Result<bool> {
+    line.clear();
+    Ok(script
+        .read_until(b'\n', line)
+        .context("read pg_restore output")?
+        > 0)
+}
+
 fn restore(archive: PathBuf, list: PathBuf, before: &str, after: &str) -> Result<()> {
     let database = env::var("PGDATABASE").context("PGDATABASE must specify the target URL")?;
     let connection = connection(&database)?;
@@ -197,7 +282,9 @@ fn restore(archive: PathBuf, list: PathBuf, before: &str, after: &str) -> Result
     let restore_log = tempfile::tempfile().context("open pg_restore diagnostic stream")?;
     let psql_log = tempfile::tempfile().context("open psql diagnostic stream")?;
     let psql_stderr = psql_log.try_clone()?;
+    let key = restrict_key()?;
     let mut restore = pg_restore()
+        .arg(format!("--restrict-key={key}"))
         .args([
             "--no-owner",
             "--no-subscriptions",
@@ -239,15 +326,16 @@ fn restore(archive: PathBuf, list: PathBuf, before: &str, after: &str) -> Result
     };
 
     let write = (|| -> Result<ExitStatus> {
-        let mut input = psql.stdin.take().context("open psql input")?;
-        let mut dump = restore.stdout.take().context("open pg_restore output")?;
+        let mut input = BufWriter::new(psql.stdin.take().context("open psql input")?);
+        let dump = BufReader::new(restore.stdout.take().context("open pg_restore output")?);
         writeln!(input, "BEGIN;\n{before}").context("send pre-restore SQL")?;
-        io::copy(&mut dump, &mut input).context("stream pg_restore output to psql")?;
+        replay(dump, &mut input, &key).context("stream pg_restore output to psql")?;
         let status = restore.wait().context("observe pg_restore status")?;
         // When the producer fails or is interrupted the stream ends without a COMMIT.
         if status.success() {
             writeln!(input, "\n{after}\nCOMMIT;").context("send post-restore SQL")?;
         }
+        input.flush().context("send SQL to psql")?;
         Ok(status)
     })();
     if write.is_err() {
@@ -285,7 +373,46 @@ fn main() -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::diagnostic_prefix;
+    use super::{BATCH_ENTRIES, diagnostic_prefix, replay};
+
+    fn replayed(script: &str) -> String {
+        let mut output = Vec::new();
+        replay(script.as_bytes(), &mut output, "k").unwrap();
+        String::from_utf8(output).unwrap()
+    }
+
+    #[test]
+    fn table_data_stays_outside_pipelines_and_is_never_read_as_an_entry() {
+        let script = "--\n-- Name: t; Type: TABLE; Schema: app; Owner: -\n--\nCREATE TABLE app.t (a text);\n\
+                      --\n-- Data for Name: t; Type: TABLE DATA; Schema: app; Owner: -\n--\n\
+                      COPY app.t (a) FROM stdin;\n--\n-- Name: member text\n\\.\n\
+                      COPY app.empty (a) FROM stdin;\n\\.\n";
+        let output = replayed(script);
+        assert_eq!(output.matches("\\startpipeline").count(), 1);
+        assert!(output.contains("SELECT 1;\n-- Data for Name: t;"));
+        assert!(output.ends_with("COPY app.t (a) FROM stdin;\n--\n-- Name: member text\n\\.\n"));
+    }
+
+    #[test]
+    fn every_full_batch_is_checked_before_the_next_one() {
+        let entry = "--\n-- Name: i; Type: INDEX; Schema: app; Owner: -\n--\nSELECT 2;\n";
+        let script =
+            entry.repeat(BATCH_ENTRIES + 1) + "--\n-- PostgreSQL database dump complete\n--\n";
+        let output = replayed(&script);
+        assert_eq!(output.matches("\\startpipeline").count(), 2);
+        assert_eq!(
+            output
+                .matches("\\endpipeline\n\\restrict k\nSELECT 1;")
+                .count(),
+            2
+        );
+    }
+
+    #[test]
+    fn truncated_table_data_is_refused() {
+        let script = "COPY app.t (a) FROM stdin;\nrow\n";
+        assert!(replay(script.as_bytes(), &mut Vec::new(), "k").is_err());
+    }
 
     #[test]
     fn diagnostic_redaction_retains_the_original_display_boundary() {
