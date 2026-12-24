@@ -3,7 +3,6 @@ mod github;
 mod manifest;
 mod plan;
 mod reconcile;
-mod snapshot;
 mod sources;
 
 use std::{
@@ -16,10 +15,7 @@ use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
-#[command(
-    version,
-    about = "Collect Terraform plan, public output, and state snapshot evidence"
-)]
+#[command(version, about = "Collect Terraform plan and public output evidence")]
 struct Args {
     #[command(subcommand)]
     command: Operation,
@@ -39,8 +35,6 @@ enum Operation {
     CheckInputs(check_inputs::Args),
     /// Validate a single public Terraform output from terraform output -json
     Manifest(manifest::Args),
-    /// Create and verify an immutable snapshot of remote Terraform state
-    Snapshot(snapshot::Args),
     /// Publish a public manifest in a GitHub environment and verify its stored value
     Publish(github::Publish),
     /// Record a deployment with an optional verified-success status
@@ -87,7 +81,6 @@ fn main() -> ExitCode {
         Operation::CheckReceipt(args) => sources::receipt(args).map(|()| 0),
         Operation::CheckInputs(args) => check_inputs::run(args).map(|()| 0),
         Operation::Manifest(args) => manifest::run(args).map(|()| 0),
-        Operation::Snapshot(args) => snapshot::run(args).map(|()| 0),
         Operation::Publish(args) => github::publish(args).map(|()| 0),
         Operation::Record(args) => github::record(args).map(|()| 0),
     };
