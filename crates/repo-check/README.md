@@ -8,7 +8,6 @@ repo-check terms --config copy-policy.toml --from-ref main --to-ref HEAD
 repo-check docs --config doc-policy.toml --overview PURPOSE.md --glossary TERMS.md
 repo-check trailers --config commit-policy.toml --commit-file .git/COMMIT_EDITMSG
 repo-check secrets --config secret-paths.toml --gitleaks-config gitleaks.toml --working-tree
-repo-check branch --branch feature/hello --pattern '^feature/[a-z]+$' --guidance 'must use feature/<slug>'
 ```
 
 Git を呼ぶ検査は作業ツリーのルートで実行する。パスを個別指定する場合は

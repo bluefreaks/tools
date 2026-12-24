@@ -1,4 +1,3 @@
-mod branch;
 mod docs;
 mod git;
 mod hygiene;
@@ -21,8 +20,6 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Check {
-    /// Verify a branch name against Git and a caller-provided expression.
-    Branch(branch::Args),
     /// Verify Markdown headings, table shape, and content limits.
     Docs(docs::Args),
     /// Verify paths, file sizes, modes, JSON, and text policies.
@@ -55,7 +52,6 @@ fn report(errors: Vec<String>, success: &str) -> bool {
 
 fn run(check: Check) -> Result<bool> {
     match check {
-        Check::Branch(args) => branch::run(args),
         Check::Docs(args) => docs::run(args),
         Check::Hygiene(args) => hygiene::run(args),
         Check::Secrets(args) => secrets::run(args),

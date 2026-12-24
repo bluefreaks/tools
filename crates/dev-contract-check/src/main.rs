@@ -1,5 +1,3 @@
-mod ci;
-mod formal;
 mod gradle;
 mod lifecycle;
 
@@ -22,13 +20,6 @@ struct Args {
 
 #[derive(Subcommand)]
 enum Check {
-    /// Check workflow, tools, and task contracts.
-    Ci {
-        #[arg(long, default_value = ".")]
-        root: PathBuf,
-        #[arg(long)]
-        policy: PathBuf,
-    },
     /// Check retirement policy, live registrations, and release history.
     Lifecycle {
         #[arg(long, default_value = ".")]
@@ -37,19 +28,6 @@ enum Check {
         policy: PathBuf,
         #[arg(long)]
         today: Option<String>,
-    },
-    /// Compare a formal coverage manifest to models, sources, and task inputs.
-    FormalSync {
-        #[arg(long, default_value = ".")]
-        root: PathBuf,
-        #[arg(long)]
-        manifest: PathBuf,
-        #[arg(long)]
-        models: PathBuf,
-        #[arg(long)]
-        tasks: PathBuf,
-        #[arg(long)]
-        task: String,
     },
     /// Check cross-platform artifact coverage in Gradle dependency verification metadata.
     GradleParity {
@@ -117,19 +95,11 @@ fn findings(mut errors: Vec<String>, ok: impl std::fmt::Display) -> Result<()> {
 
 fn run(args: Args) -> Result<()> {
     match args.command {
-        Check::Ci { root, policy } => ci::check(&root, &policy),
         Check::Lifecycle {
             root,
             policy,
             today,
         } => lifecycle::check(&root, &policy, today.as_deref()),
-        Check::FormalSync {
-            root,
-            manifest,
-            models,
-            tasks,
-            task,
-        } => formal::check(&root, &manifest, &models, &tasks, &task),
         Check::GradleParity { metadata, policy } => gradle::check(&metadata, &policy),
     }
 }

@@ -18,7 +18,7 @@ BLUE FREAKS の開発・運用で使うコマンドラインツール集です�
 | 移行と配備の各段階を順番に実行する | [`deployment-cutover`](crates/deployment-cutover/README.md) |
 | 配備時の入力と記録を照合する | [`deployment-evidence`](crates/deployment-evidence/README.md) |
 | デザイントークンを検査して CSS やソースに変換する | [`design-token-compile`](crates/design-token-compile/README.md) |
-| CI やライフサイクルの規則と設定を照合する | [`dev-contract-check`](crates/dev-contract-check/README.md) |
+| 廃止の予定と、Gradle の依存関係検証を照合する | [`dev-contract-check`](crates/dev-contract-check/README.md) |
 | 多言語文書の公開版を照合し改訂を記録する | [`document-revisions`](crates/document-revisions/README.md) |
 | 2 回の評価の対応と欠落、値の変化を集計する | [`eval-pairs`](crates/eval-pairs/README.md) |
 | イベント定義から Dart と分析基盤用の設定を生成する | [`event-contract-codegen`](crates/event-contract-codegen/README.md) |
@@ -34,7 +34,6 @@ BLUE FREAKS の開発・運用で使うコマンドラインツール集です�
 | OpenAPI を正規化し TypeScript の型定義を生成する | [`openapi-contract`](crates/openapi-contract/README.md) |
 | OpenAPI から Dart のクライアントとモデルを生成する | [`openapi-dart`](crates/openapi-dart/README.md) |
 | OpenStreetMap から駅・施設・目印の一覧を生成する | [`osm-place-catalog`](crates/osm-place-catalog/README.md) |
-| 複数ページの記録から条件に合うイベントを抽出する | [`paged-record-lookup`](crates/paged-record-lookup/README.md) |
 | PostgreSQL のアーカイブを検査し復元する | [`pg-archive-restore`](crates/pg-archive-restore/README.md) |
 | SQL の結果列と指定した行型を照合する | [`pg-query-check`](crates/pg-query-check/README.md) |
 | PostgreSQL の匿名化用 SQL を生成し対象範囲を監査する | [`pg-sanitization-plan`](crates/pg-sanitization-plan/README.md) |
@@ -42,7 +41,6 @@ BLUE FREAKS の開発・運用で使うコマンドラインツール集です�
 | PNG に透明でない画素があるか調べる | [`png-visible`](crates/png-visible/README.md) |
 | マイグレーション履歴と統合後のデータベースの差を調べる | [`postgres-migration-proof`](crates/postgres-migration-proof/README.md) |
 | 作業ツリーごとにローカル PostgreSQL を準備する | [`postgres-worktree`](crates/postgres-worktree/README.md) |
-| プルリクエストの結果を Markdown に記録する | [`pr-outcome-record`](crates/pr-outcome-record/README.md) |
 | コマンドの実行時間、プロセス分離、ローカルポートを管理する | [`process-guard`](crates/process-guard/README.md) |
 | プロンプトのレビュー用 Markdown を生成する | [`prompt-snapshot`](crates/prompt-snapshot/README.md) |
 | 変更の影響を受ける Dart パッケージのテストを実行する | [`pub-workspace-tests`](crates/pub-workspace-tests/README.md) |
