@@ -58,7 +58,6 @@ struct Shims {
     group: String,
     id: String,
     ceiling: String,
-    paths: String,
     replacement: String,
     remove_at_build: String,
     replaced_by_commit: String,
@@ -357,11 +356,6 @@ fn check_shims(
         }
         if date(string(shim, &policy.ceiling)?)? < history.today {
             errors.push(format!("shim {id:?}: past ceiling"));
-        }
-        for path in collect_strings(array(shim, &policy.paths)?, &policy.paths)? {
-            if !history.root.join(path).exists() {
-                errors.push(format!("shim {id:?}: missing {path:?}"));
-            }
         }
         if let Some(excludes) = shim.pointer(&policy.excludes).and_then(Value::as_array) {
             tracked.extend(collect_strings(excludes, &policy.excludes)?);

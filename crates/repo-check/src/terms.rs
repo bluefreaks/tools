@@ -23,8 +23,6 @@ use crate::{
 pub struct Args {
     #[arg(long)]
     config: PathBuf,
-    #[arg(long)]
-    registry: Option<PathBuf>,
     #[command(flatten)]
     targets: Targets,
 }
@@ -38,7 +36,6 @@ struct Policy {
     rules: Vec<Rule>,
     short: Short,
     formats: extract::Policy,
-    registry: Option<RegistrySelection>,
 }
 
 #[derive(Deserialize)]
@@ -46,8 +43,6 @@ struct Policy {
 struct Scope {
     name: String,
     paths: Vec<String>,
-    #[serde(default)]
-    skip_registered: bool,
     #[serde(default)]
     select_tracked: bool,
 }
@@ -75,47 +70,9 @@ struct Short {
     punctuation: String,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RegistrySelection {
-    entries: String,
-    paths: String,
-}
-
-impl RegistrySelection {
-    fn files(&self, path: &std::path::Path) -> Result<HashSet<String>> {
-        let text = fs::read_to_string(path).with_context(|| format!("read {}", path.display()))?;
-        let data: serde_json::Value =
-            serde_json::from_str(&text).with_context(|| format!("parse {}", path.display()))?;
-        let mut files = HashSet::new();
-        for entry in array_at(&data, &self.entries)? {
-            for item in array_at(entry, &self.paths)? {
-                let file = item.as_str().context("registry paths must be strings")?;
-                files.insert(file.replace('\\', "/"));
-            }
-        }
-        Ok(files)
-    }
-}
-
-fn array_at<'a>(value: &'a serde_json::Value, pointer: &str) -> Result<&'a [serde_json::Value]> {
-    ensure!(
-        pointer.is_empty() || pointer.starts_with('/'),
-        "invalid JSON pointer {pointer:?}"
-    );
-    match value.pointer(pointer) {
-        Some(value) => value
-            .as_array()
-            .map(Vec::as_slice)
-            .with_context(|| format!("registry value at {pointer:?} must be an array")),
-        None => Ok(&[]),
-    }
-}
-
 struct CompiledScope {
     name: String,
     paths: Vec<Pattern>,
-    skip_registered: bool,
 }
 
 struct CompiledRule {
@@ -195,15 +152,6 @@ pub fn run(args: Args) -> Result<bool> {
         Some(files) => files,
         None => full_file_list(&policy)?.into_iter().collect(),
     };
-    let registry_paths = if let Some(path) = args.registry {
-        policy
-            .registry
-            .as_ref()
-            .context("registry selectors are required with --registry")?
-            .files(&path)?
-    } else {
-        HashSet::new()
-    };
     let scopes: Vec<_> = policy
         .scopes
         .into_iter()
@@ -211,7 +159,6 @@ pub fn run(args: Args) -> Result<bool> {
             Ok(CompiledScope {
                 name: scope.name,
                 paths: glob(scope.paths)?,
-                skip_registered: scope.skip_registered,
             })
         })
         .collect::<Result<_>>()?;
@@ -258,13 +205,11 @@ pub fn run(args: Args) -> Result<bool> {
             continue;
         }
         let path = file.replace('\\', "/");
-        let registered = registry_paths.contains(&path);
         let applicable: HashSet<_> = scopes
             .iter()
             .filter(|scope| {
-                (!scope.skip_registered || !registered)
-                    && (matches(&scope.paths, &path)
-                        || (scope.paths.is_empty() && !policy.excluded.contains(&path)))
+                matches(&scope.paths, &path)
+                    || (scope.paths.is_empty() && !policy.excluded.contains(&path))
             })
             .map(|scope| scope.name.as_str())
             .collect();
