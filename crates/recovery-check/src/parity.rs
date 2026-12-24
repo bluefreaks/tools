@@ -368,9 +368,9 @@ fn audit(desired: &Desired, config: &Resources, live: &Live) -> Report {
         &config.ledger_bucket,
     );
     report.check(
-        live.identity_provider["disabled"] == true
-            && live.identity_provider["attributeCondition"] == config.locked_condition,
-        "JIT WIF provider unlocked",
+        live.identity_provider["disabled"] != true
+            && live.identity_provider["attributeCondition"] == config.deploy_condition,
+        "Deploy identity provider differs from the configured condition",
     );
     report.check(
         well_formed_policy(&live.artifact_policy),
@@ -378,8 +378,8 @@ fn audit(desired: &Desired, config: &Resources, live: &Live) -> Report {
     );
     let deployer = format!("serviceAccount:{}", config.deployer);
     report.check(
-        !members(&live.artifact_policy).any(|member| member == deployer),
-        "Residual JIT Artifact Registry IAM",
+        members(&live.artifact_policy).eq([deployer.as_str()]),
+        "Artifact Registry IAM members other than the deployer",
     );
     report.check(
         !members(&live.artifact_policy).any(public_member),
@@ -421,7 +421,7 @@ mod tests {
             "archive_bucket": {"name": "archive", "retention_seconds": 86400, "delete_after_days": 1, "append_role": "/roles/append", "append_prefix": "objects"},
             "ledger_bucket": {"name": "ledger", "retention_seconds": 86400, "delete_after_days": null, "append_role": "/roles/append", "append_prefix": "events"},
             "artifact_repository": "images", "identity_pool": "ci", "identity_provider": "dispatch",
-            "deployer": "deployer@example.iam.gserviceaccount.com", "locked_condition": "false"
+            "deployer": "deployer@example.iam.gserviceaccount.com", "deploy_condition": "assertion.ref == 'refs/heads/main'"
         })).unwrap();
         let desired = Desired {
             image_digest: digest.clone(),
@@ -452,8 +452,8 @@ mod tests {
             archive_policy: bucket_policy("archive", "objects"),
             ledger: bucket,
             ledger_policy: bucket_policy("ledger", "events"),
-            identity_provider: json!({"disabled": true, "attributeCondition": "false"}),
-            artifact_policy: json!({}),
+            identity_provider: json!({"attributeCondition": config.deploy_condition}),
+            artifact_policy: json!({"bindings": [{"role": "roles/artifactregistry.writer", "members": [format!("serviceAccount:{}", config.deployer)]}]}),
         };
         let report = audit(&desired, &config, &live);
         assert!(report.drift.is_empty(), "{:?}", report.drift);
@@ -468,8 +468,8 @@ mod tests {
 
         live.archive["retentionPolicy"]["isLocked"] = json!(false);
         live.ledger_policy["bindings"][0]["members"][0] = json!("allUsers");
-        live.artifact_policy["bindings"] = json!([{"role": "roles/artifactregistry.writer", "members": [format!("serviceAccount:{}", config.deployer)]}]);
-        live.identity_provider["disabled"] = json!(false);
+        live.artifact_policy["bindings"] = json!([{"role": "roles/artifactregistry.writer", "members": [format!("serviceAccount:{}", config.deployer), "user:someone@example.com"]}]);
+        live.identity_provider["attributeCondition"] = json!("true");
         let report = audit(&desired, &config, &live);
         assert_eq!(report.pending.len(), 2);
         assert_eq!(report.drift.len(), 4, "{:?}", report.drift);

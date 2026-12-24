@@ -45,7 +45,7 @@ pub struct Resources {
     pub identity_pool: String,
     pub identity_provider: String,
     pub deployer: String,
-    pub locked_condition: String,
+    pub deploy_condition: String,
 }
 
 #[derive(Deserialize)]

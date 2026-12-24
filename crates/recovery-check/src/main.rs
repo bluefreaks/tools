@@ -11,7 +11,6 @@ use clap::{Parser, Subcommand};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::Value;
 
-mod access;
 mod config;
 mod http;
 mod notification;
@@ -46,15 +45,6 @@ enum Command {
         #[arg(long, required = true, value_parser = job_binding, value_name = "ADDRESS=NAME")]
         job: Vec<(String, String)>,
     },
-    /// Read the current GitHub branch SHA using GH_TOKEN.
-    HeadSha {
-        #[arg(long)]
-        repository: String,
-        #[arg(long)]
-        api_version: String,
-        #[arg(long)]
-        branch: String,
-    },
     /// Check the three fields of a recovery desired-state document.
     Desired {
         #[arg(long)]
@@ -86,15 +76,6 @@ enum Command {
     },
     /// Verify a PostgreSQL archive round-trip on a development container.
     Restore(restore::Restore),
-    /// Open, close, or audit temporary recovery deployment permissions.
-    Access {
-        #[arg(long)]
-        config: PathBuf,
-        #[arg(value_enum)]
-        action: access::Action,
-        #[arg(long)]
-        sha: Option<String>,
-    },
     /// Pin an image digest in a labeled HCL block and desired-state JSON.
     PinImage {
         #[arg(long)]
@@ -171,16 +152,6 @@ fn main() -> Result<()> {
             )
             .context("Recovery plan rejected")
         }
-        Command::HeadSha {
-            repository,
-            api_version,
-            branch,
-        } => {
-            let sha = notification::GitHub::new(&token("GH_TOKEN")?, &repository, &api_version)?
-                .branch_sha(&branch)?;
-            println!("{sha}");
-            Ok(())
-        }
         Command::Desired { file } => read_json::<config::Desired>(&file)?.validate(),
         Command::ImageSwap { prefix, digest } => {
             ensure!(
@@ -226,10 +197,10 @@ fn main() -> Result<()> {
             let pending = report.pending.len();
             let hours = notice.escalation_hours;
             let mut text = format!(
-                "### Recovery parity ({environment} / `{project}`)\n\n- Security / OOB / WORM / JIT drift: `{drift}`\n- Pending rollout: `{pending}` (${hours}h SLO breached: `{breached}`)\n"
+                "### Recovery parity ({environment} / `{project}`)\n\n- Security / OOB / WORM / access drift: `{drift}`\n- Pending rollout: `{pending}` (${hours}h SLO breached: `{breached}`)\n"
             );
             if drift > 0 {
-                text.push_str("\n#### Security / OOB / WORM / JIT drift\n");
+                text.push_str("\n#### Security / OOB / WORM / access drift\n");
                 for row in &report.drift {
                     text.push_str(&format!("- {row}\n"));
                 }
@@ -254,11 +225,6 @@ fn main() -> Result<()> {
             notification::status(drift, breached)
         }
         Command::Restore(parameters) => parameters.check(),
-        Command::Access {
-            config,
-            action,
-            sha,
-        } => read_json::<access::Access>(&config)?.run(action, sha.as_deref()),
         Command::PinImage {
             digest,
             hcl,

@@ -85,22 +85,6 @@ impl<'a> GitHub<'a> {
         Ok(body)
     }
 
-    pub fn branch_sha(&self, branch: &str) -> Result<String> {
-        let path = format!("git/ref/heads/{}", uri_component(branch));
-        let response = self.request("GET", &path, None)?;
-        let sha = response["object"]["sha"]
-            .as_str()
-            .context("missing branch SHA")?;
-        ensure!(
-            sha.len() == 40
-                && sha
-                    .bytes()
-                    .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')),
-            "invalid branch SHA"
-        );
-        Ok(sha.to_owned())
-    }
-
     fn find(&self, notice: &Notifications) -> Result<Option<Issue>> {
         let mut page = 1;
         let label = uri_component(&notice.label);
