@@ -218,8 +218,8 @@ impl Comparison<'_, '_> {
             }
         })
         .then(|| {
-            every(&old, |(key, param)| {
-                if new.contains_key(key) || (param["in"] == "query" && param["required"] != true) {
+            every(&old, |(key, _)| {
+                if new.contains_key(key) {
                     Verdict::Proven
                 } else {
                     Verdict::unknown(format!("{} {key}", self.at), "removed")

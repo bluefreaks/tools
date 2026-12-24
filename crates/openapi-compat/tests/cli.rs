@@ -46,6 +46,23 @@ fn reports_proofs_and_refutations_in_input_order() {
 }
 
 #[test]
+fn a_removed_optional_query_parameter_is_not_a_proof() {
+    let responses = json!({"200":response(json!({"type":"string"}))});
+    let filtered = doc(json!({
+        "parameters":[{"name":"state","in":"query","schema":{"type":"string"}}],
+        "responses":responses,
+    }));
+    let unfiltered = doc(json!({"responses":responses}));
+    let result = batch(
+        &json!({"server":unfiltered,"clients":[{"contract":unfiltered},{"contract":filtered}]}),
+    );
+    assert_eq!(result.status.code(), Some(1));
+    let value: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(value[0]["findings"][0]["verdict"], json!({"kind":"proven"}));
+    assert_eq!(value[1]["findings"][0]["verdict"]["kind"], "unknown");
+}
+
+#[test]
 fn unsupported_schema_is_not_a_proof() {
     let input = doc(json!({"responses":{"200":response(json!({"allOf":[{"type":"integer"}]}))}}));
     let result = batch(&json!({"server":input,"clients":[{"contract":input}]}));
