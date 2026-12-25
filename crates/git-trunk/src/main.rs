@@ -1,6 +1,8 @@
 mod due;
 mod git;
 mod land;
+mod queue;
+mod verification;
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -10,7 +12,7 @@ use anyhow::Result;
 use clap::{Parser, Subcommand};
 
 use git::Upstream;
-use land::Outcome;
+use queue::Outcome;
 
 #[derive(Parser)]
 #[command(about = "Find work that is due on a shared branch and land verified commits on it")]
@@ -86,9 +88,19 @@ fn run(cli: &Cli) -> Result<ExitCode> {
                         );
                         ExitCode::from(3)
                     }
-                    Outcome::Rejected => {
-                        eprintln!("git-trunk: verification failed for this change alone");
+                    Outcome::Rejected(reason) => {
+                        eprintln!(
+                            "git-trunk: {reason}\ngit-trunk: fix this change on top of {}, then land it again",
+                            cli.upstream
+                        );
                         ExitCode::from(4)
+                    }
+                    Outcome::Broken(check) => {
+                        eprintln!(
+                            "git-trunk: {check} also fails on {} without any waiting change. Repair this machine or {} first, then land again",
+                            cli.upstream, cli.upstream
+                        );
+                        ExitCode::from(5)
                     }
                 },
             )
