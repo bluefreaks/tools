@@ -114,7 +114,11 @@ pub fn run(args: Args) -> Result<()> {
     let paths: Paths = serde_json::from_value(super::read_json(&args.paths)?)?;
     let revision = git(&["rev-parse", &format!("{}^{{commit}}", args.revision)])?;
     sha(&revision)?;
-    let upstream = git(&["rev-parse", &format!("{}/{}", args.remote, args.branch)])?;
+    let upstream = git(&[
+        "merge-base",
+        &format!("{}/{}", args.remote, args.branch),
+        &revision,
+    ])?;
     let record = PathBuf::from(git(&["rev-parse", "--git-common-dir"])?).join("terraform-preview");
     let mut environments = Vec::new();
     for (environment, specs) in &paths.environment {
