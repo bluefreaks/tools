@@ -14,6 +14,25 @@ use serde_json::{Value, json};
 
 use crate::sources::sha;
 
+#[derive(Clone)]
+pub struct Addresses(BTreeSet<String>);
+
+fn addresses(text: &str) -> Result<Addresses> {
+    if text.is_empty() {
+        return Ok(Addresses(BTreeSet::new()));
+    }
+    Ok(Addresses(
+        serde_json::from_str(text).context("expected addresses as a JSON array")?,
+    ))
+}
+
+impl Addresses {
+    /// The addresses that also appear in `changed`.
+    pub fn within(&self, changed: &BTreeSet<String>) -> Vec<String> {
+        self.0.intersection(changed).cloned().collect()
+    }
+}
+
 #[derive(Args)]
 pub struct Options {
     /// Policy executable that reads the plan as JSON on stdin and prints its review
@@ -27,6 +46,14 @@ pub struct Options {
     /// Commits whose trailers approve this plan, as BASE..HEAD; empty for none
     #[arg(long, value_name = "RANGE")]
     approval_range: Option<String>,
+    /// Addresses a prerequisite environment still holds; a plan that changes one of them waits
+    #[arg(
+        long,
+        value_name = "ADDRESSES",
+        default_value = "",
+        value_parser = addresses
+    )]
+    pub prerequisite_held: Addresses,
     /// Digests that already wait for approval on the shared branch, which a preview does not report
     #[arg(
         long,

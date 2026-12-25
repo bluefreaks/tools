@@ -231,20 +231,29 @@ pub fn run(args: Args) -> Result<()> {
             _ => return notice("Inputs already converged."),
         }
     }
-    if let Some(prerequisite) = args.prerequisite.as_ref()
-        && !converged(
+    let mut held = None;
+    if let Some(prerequisite) = args.prerequisite.as_ref() {
+        let earlier = state(&args, prerequisite)?.applied;
+        if !converged(
             &args,
             &paths,
             &history,
             &candidate,
             prerequisite,
-            state(&args, prerequisite)?.applied.as_ref(),
-        )?
-    {
-        return notice(&format!("Wait for {prerequisite}."));
+            earlier.as_ref(),
+        )? {
+            return notice(&format!("Wait for {prerequisite}."));
+        }
+        held = earlier.and_then(|applied| applied.pending);
     }
     if tip != main_sha(&args)? {
         return notice(superseded);
     }
+    // The caller compares these with its own plan, because a held record applied nothing.
+    let held = held.map_or_else(
+        || Ok(String::new()),
+        |pending| serde_json::to_string(&pending.addresses),
+    )?;
+    super::plan::append(&args.output, &format!("prerequisite_held={held}"))?;
     super::plan::append(&args.output, &format!("sha={candidate}"))
 }

@@ -383,13 +383,22 @@ pub fn run(args: Args) -> Result<u8> {
                 .iter()
                 .filter(|change| change.mutates())
                 .map(|change| change.address.clone())
-                .collect();
+                .collect::<BTreeSet<_>>();
             show_changes(&args, plan)?;
             ensure!(
                 args.mode != Mode::Recover,
                 "Unfinished write and non-empty plan in {}.",
                 args.environment
             );
+            let waiting = args.review.prerequisite_held.within(&changed);
+            if args.mode == Mode::Reconcile && !waiting.is_empty() {
+                println!(
+                    "::notice::{} waits: an earlier environment still holds {}",
+                    args.environment,
+                    waiting.join(", ")
+                );
+                return Ok(0);
+            }
             let graph = super::command_output(
                 terraform(&args).args(["graph", "-type=plan"]),
                 "terraform graph",
