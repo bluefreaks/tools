@@ -1,6 +1,6 @@
 use std::{
     fs::{self, File, TryLockError},
-    io::{Read, Write},
+    io::{ErrorKind, Read, Write},
     net::{Ipv4Addr, TcpListener},
     path::{Path, PathBuf},
     process::{Command, ExitCode},
@@ -15,6 +15,8 @@ use sha2::{Digest, Sha256};
 mod process;
 
 use process::{ProcessError, bounded, check_status, retry, successful};
+
+const WORKTREE_COMMENT: &str = "worktree:";
 
 #[derive(Parser)]
 #[command(
@@ -110,7 +112,6 @@ struct Worktree {
     image: String,
     lock: PathBuf,
     port: PathBuf,
-    ready: PathBuf,
 }
 
 impl Worktree {
@@ -164,10 +165,6 @@ impl Worktree {
         let image = format!("{}{hash}", args.image_prefix);
         let lock = args.cache.join("locks").join(format!("pg-{hash}.lock"));
         let port = args.cache.join("pg").join(format!("{hash}.port"));
-        let ready = args
-            .cache
-            .join("pg")
-            .join(format!("{hash}.{}.cid", args.database));
         Ok(Self {
             args,
             hash,
@@ -175,7 +172,6 @@ impl Worktree {
             image,
             lock,
             port,
-            ready,
         })
     }
 
@@ -252,17 +248,56 @@ impl Worktree {
             15,
             &format!("SELECT 1 FROM pg_database WHERE datname = '{database}'"),
         )?;
-        match exists.trim() {
-            "1" => {}
+        let created = match exists.trim() {
+            "1" => false,
             "" => {
                 self.psql(
                     20,
                     &format!("CREATE DATABASE \"{database}\" TEMPLATE \"{template}\" STRATEGY = WAL_LOG OWNER \"{owner}\""),
                 )?;
+                true
             }
             _ => bail!("Unexpected PostgreSQL database existence result"),
+        };
+        let worktree = worktree_root(&self.args.compose)?;
+        self.psql(
+            15,
+            &format!(
+                "COMMENT ON DATABASE \"{database}\" IS '{WORKTREE_COMMENT}{}'",
+                worktree.replace('\'', "''")
+            ),
+        )?;
+        if created && let Err(error) = self.drop_abandoned() {
+            eprintln!("Could not drop databases of removed worktrees: {error:#}");
         }
-        atomic_write(&self.ready, identity)
+        atomic_write(&self.ready(database), identity)
+    }
+
+    fn ready(&self, database: &str) -> PathBuf {
+        self.args
+            .cache
+            .join("pg")
+            .join(format!("{}.{database}.cid", self.hash))
+    }
+
+    fn drop_abandoned(&self) -> Result<()> {
+        let databases = self.psql(
+            15,
+            &format!(
+                "SELECT datname || '|' || shobj_description(oid, 'pg_database') FROM pg_database \
+                 WHERE starts_with(shobj_description(oid, 'pg_database'), '{WORKTREE_COMMENT}')"
+            ),
+        )?;
+        for database in abandoned(&databases) {
+            match fs::remove_file(self.ready(database)) {
+                Err(error) if error.kind() != ErrorKind::NotFound => return Err(error.into()),
+                _ => {}
+            }
+            if let Err(error) = self.psql(20, &format!("DROP DATABASE IF EXISTS \"{database}\"")) {
+                eprintln!("Kept the database {database} of a removed worktree: {error:#}");
+            }
+        }
+        Ok(())
     }
 
     fn start(&self) -> Result<()> {
@@ -388,13 +423,32 @@ impl Worktree {
             && let Some(port) = self.healthy(&container)
             && fs::read_to_string(&self.port)
                 .is_ok_and(|stored| stored.trim_end() == port.to_string())
-            && fs::read_to_string(&self.ready)
+            && fs::read_to_string(self.ready(&self.args.database))
                 .is_ok_and(|stored| stored.trim_end() == container.identity())
         {
             return Ok(());
         }
         self.start()
     }
+}
+
+fn worktree_root(compose: &Path) -> Result<String> {
+    let compose = compose
+        .canonicalize()
+        .with_context(|| format!("Resolving {}", compose.display()))?;
+    compose
+        .parent()
+        .and_then(Path::to_str)
+        .map(str::to_owned)
+        .context("The Compose file has no UTF-8 parent directory")
+}
+
+fn abandoned(databases: &str) -> impl Iterator<Item = &str> {
+    databases.lines().filter_map(|line| {
+        let (database, comment) = line.split_once('|')?;
+        let worktree = Path::new(comment.strip_prefix(WORKTREE_COMMENT)?);
+        matches!(worktree.try_exists(), Ok(false)).then_some(database)
+    })
 }
 
 fn atomic_write(path: &Path, contents: &str) -> Result<()> {
@@ -461,5 +515,13 @@ mod tests {
         assert_eq!(ready.spec, "abcd");
         assert_eq!(ready.port, Some(25432));
         assert!(ready.healthy);
+    }
+
+    #[test]
+    fn only_databases_of_removed_worktrees_are_abandoned() {
+        let parent = tempfile::tempdir().unwrap();
+        let live = parent.path().display();
+        let databases = format!("live|worktree:{live}\ngone|worktree:{live}/gone\nother|note\n");
+        assert_eq!(abandoned(&databases).collect::<Vec<_>>(), ["gone"]);
     }
 }
