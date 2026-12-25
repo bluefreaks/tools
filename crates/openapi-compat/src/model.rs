@@ -89,14 +89,6 @@ impl Verdict {
         }
     }
 
-    pub fn diagnostic(&self) -> Option<String> {
-        match self {
-            Self::Refuted { at, reason } => Some(format!("refuted: `{at}` {reason}")),
-            Self::Unknown { at, reason } => Some(format!("unknown: `{at}` {reason}")),
-            Self::Proven => None,
-        }
-    }
-
     pub fn then(self, next: impl FnOnce() -> Self) -> Self {
         if self.refuted() {
             return self;

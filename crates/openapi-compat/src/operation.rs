@@ -31,7 +31,6 @@ pub struct Profile {
 
 #[derive(Default)]
 pub struct Selection<'a> {
-    pub operation: Option<&'a str>,
     pub ids_extension: Option<&'a str>,
     pub same_source: bool,
 }
@@ -76,11 +75,7 @@ pub fn compare(
             "client contract is missing selected operation ids"
         );
     }
-    if selection.ids_extension.is_some()
-        && selection.same_source
-        && client == server
-        && selection.operation.is_none()
-    {
+    if selection.ids_extension.is_some() && selection.same_source && client == server {
         return Ok(expected
             .into_values()
             .map(|entry| Finding {
@@ -95,12 +90,6 @@ pub fn compare(
     let mut problems = problem::Cache::default();
     let mut report = Vec::new();
     for (key, before) in &expected {
-        if selection
-            .operation
-            .is_some_and(|label| label != before.label)
-        {
-            continue;
-        }
         let after = actual.get(key);
         let collision = if before.paths.len() > 1 {
             Some(&before.paths)
@@ -138,10 +127,6 @@ pub fn compare(
             verdict,
         });
     }
-    ensure!(
-        selection.operation.is_none() || !report.is_empty(),
-        "requested operation not in client contract"
-    );
     Ok(report)
 }
 
