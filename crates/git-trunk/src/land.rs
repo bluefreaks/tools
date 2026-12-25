@@ -151,6 +151,46 @@ fn verified(tree: &Path, verify: &[OsString]) -> Result<bool> {
     Ok(status.success())
 }
 
+/// Push the verified batch. Returns false when it conflicts with commits that arrived meanwhile.
+/// Those commits do not cause another verification: on a busy branch it would never end.
+fn push(
+    tree: &Path,
+    upstream: &Upstream,
+    mut base: String,
+    batch: &mut [(Entry, String)],
+) -> Result<bool> {
+    loop {
+        let tip = upstream.fetch(tree)?;
+        if tip != base {
+            reset(tree, &tip)?;
+            for (entry, commit) in batch.iter_mut() {
+                if !stack(tree, &entry.tip, &tip)? {
+                    return Ok(false);
+                }
+                *commit = git(tree, &["rev-parse", "HEAD"])?;
+            }
+            base = tip;
+        }
+        let head = git(tree, &["rev-parse", "HEAD"])?;
+        let target = format!("{head}:refs/heads/{}", upstream.branch);
+        let pushed = git_command(tree, &["push", "--quiet", upstream.remote, &target])
+            .stdout(Stdio::null())
+            .status()
+            .context("start git push")?
+            .success();
+        if pushed {
+            return Ok(true);
+        }
+        let tip = upstream.fetch(tree)?;
+        if tip == base {
+            bail!("git push was refused");
+        }
+        if succeeds(tree, &["merge-base", "--is-ancestor", &head, &tip])? {
+            return Ok(true);
+        }
+    }
+}
+
 fn lead(
     tree: &Path,
     queue: &Path,
@@ -193,23 +233,8 @@ fn lead(
                 changed.is_empty(),
                 "the verification command changed files:\n{changed}"
             );
-            if upstream.fetch(tree)? != base {
+            if !push(tree, upstream, base, &mut batch)? {
                 continue;
-            }
-            let target = format!("{head}:refs/heads/{}", upstream.branch);
-            let pushed = git_command(tree, &["push", "--quiet", upstream.remote, &target])
-                .stdout(Stdio::null())
-                .status()
-                .context("start git push")?
-                .success();
-            if !pushed {
-                let tip = upstream.fetch(tree)?;
-                if tip == base {
-                    bail!("git push was refused");
-                }
-                if !succeeds(tree, &["merge-base", "--is-ancestor", &head, &tip])? {
-                    continue;
-                }
             }
         }
         for (entry, commit) in &batch[1..] {

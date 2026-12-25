@@ -171,7 +171,7 @@ fn a_conflict_is_reported_and_leaves_the_change_untouched() {
 }
 
 #[test]
-fn an_upstream_that_moved_during_verification_is_verified_again() {
+fn an_upstream_that_moved_during_verification_does_not_restart_it() {
     let fixture = Fixture::new();
     let other = fixture.change("other", "other", "other");
     let change = fixture.change("change", "change", "change");
@@ -186,7 +186,20 @@ fn an_upstream_that_moved_during_verification_is_verified_again() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert_eq!(fixture.upstream_files(), ["change", "other", "shared"]);
-    assert_eq!(fixture.runs(), 2);
+    assert_eq!(fixture.runs(), 1);
+}
+
+#[test]
+fn a_conflict_that_appears_during_verification_is_reported() {
+    let fixture = Fixture::new();
+    let other = fixture.change("other", "shared", "one\n");
+    let change = fixture.change("change", "shared", "two\n");
+    let verify = format!("git -C '{}' push -q origin HEAD:main", other.display());
+    assert_eq!(fixture.land(&change, &verify).status.code(), Some(3));
+    assert_eq!(
+        git(&fixture.path("remote.git"), &["show", "main:shared"]),
+        "one"
+    );
 }
 
 #[test]
