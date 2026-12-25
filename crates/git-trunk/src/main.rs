@@ -37,6 +37,9 @@ enum Mode {
         /// Dedicated worktree for verification. Created when missing; uncommitted changes in it are discarded.
         #[arg(long)]
         tree: PathBuf,
+        /// Quick shell command that decides whether verified commits may move onto a newer upstream. Without it, they are verified again.
+        #[arg(long)]
+        recheck: Option<String>,
         /// Command that verifies the integrated commits.
         #[arg(last = true, required = true, num_args = 1..)]
         verify: Vec<OsString>,
@@ -53,10 +56,20 @@ fn run(cli: &Cli) -> Result<ExitCode> {
             }
             Ok(ExitCode::from(u8::from(found.is_empty())))
         }
-        Mode::Land { tree, verify } => {
+        Mode::Land {
+            tree,
+            recheck,
+            verify,
+        } => {
             let repo = std::env::current_dir()?;
             Ok(
-                match land::run(&repo, &upstream, &std::path::absolute(tree)?, verify)? {
+                match land::run(
+                    &repo,
+                    &upstream,
+                    &std::path::absolute(tree)?,
+                    verify,
+                    recheck.as_deref(),
+                )? {
                     Outcome::Landed(commit) => {
                         println!("{commit}");
                         ExitCode::SUCCESS

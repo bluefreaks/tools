@@ -69,18 +69,24 @@ impl Fixture {
     }
 
     fn start(&self, change: &Path, verify: &str) -> Child {
-        Command::new(env!("CARGO_BIN_EXE_git-trunk"))
+        self.command(change, &["--", "sh", "-euc", verify])
+            .spawn()
+            .unwrap()
+    }
+
+    fn command(&self, change: &Path, args: &[&str]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_git-trunk"));
+        command
             .current_dir(change)
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("ROOT", self.root.path())
             .args(["land", "--tree"])
             .arg(self.path("land"))
-            .args(["--", "sh", "-euc", verify])
+            .args(args)
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap()
+            .stderr(Stdio::piped());
+        command
     }
 
     /// Starts the first change, then the others once its verification is running.
@@ -171,22 +177,33 @@ fn a_conflict_is_reported_and_leaves_the_change_untouched() {
 }
 
 #[test]
-fn an_upstream_that_moved_during_verification_does_not_restart_it() {
-    let fixture = Fixture::new();
-    let other = fixture.change("other", "other", "other");
-    let change = fixture.change("change", "change", "change");
-    let verify = format!(
-        "echo run >> \"$ROOT/runs\"; if [ ! -e other ]; then git -C '{}' push -q origin HEAD:main; fi",
-        other.display()
-    );
-    let output = fixture.land(&change, &verify);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert_eq!(fixture.upstream_files(), ["change", "other", "shared"]);
-    assert_eq!(fixture.runs(), 1);
+fn a_passing_recheck_replaces_another_verification_when_upstream_moved() {
+    // (recheck, verifications)
+    for (recheck, runs) in [(None, 2), (Some("exit 1"), 2), (Some("test -e other"), 1)] {
+        let fixture = Fixture::new();
+        let other = fixture.change("other", "other", "other");
+        let change = fixture.change("change", "change", "change");
+        let verify = format!(
+            "echo run >> \"$ROOT/runs\"; if [ ! -e other ]; then git -C '{}' push -q origin HEAD:main; fi",
+            other.display()
+        );
+        let mut args = Vec::new();
+        args.extend(
+            recheck
+                .map(|command| ["--recheck", command])
+                .into_iter()
+                .flatten(),
+        );
+        args.extend(["--", "sh", "-euc", &verify]);
+        let output = fixture.command(&change, &args).output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(fixture.upstream_files(), ["change", "other", "shared"]);
+        assert_eq!(fixture.runs(), runs, "{recheck:?}");
+    }
 }
 
 #[test]

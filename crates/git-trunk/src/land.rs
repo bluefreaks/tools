@@ -152,22 +152,29 @@ fn verified(tree: &Path, verify: &[OsString]) -> Result<bool> {
 }
 
 /// Push the verified batch. Returns false when it conflicts with commits that arrived meanwhile.
-/// Those commits do not cause another verification: on a busy branch it would never end.
+/// With `recheck`, that quick command replaces another verification, which would never end on a busy branch.
 fn push(
     tree: &Path,
     upstream: &Upstream,
     mut base: String,
     batch: &mut [(Entry, String)],
+    recheck: Option<&str>,
 ) -> Result<bool> {
     loop {
         let tip = upstream.fetch(tree)?;
         if tip != base {
+            let Some(recheck) = recheck else {
+                return Ok(false);
+            };
             reset(tree, &tip)?;
             for (entry, commit) in batch.iter_mut() {
                 if !stack(tree, &entry.tip, &tip)? {
                     return Ok(false);
                 }
                 *commit = git(tree, &["rev-parse", "HEAD"])?;
+            }
+            if !verified(tree, &["sh", "-euc", recheck].map(OsString::from))? {
+                return Ok(false);
             }
             base = tip;
         }
@@ -197,6 +204,7 @@ fn lead(
     own: &Entry,
     upstream: &Upstream,
     verify: &[OsString],
+    recheck: Option<&str>,
 ) -> Result<Outcome> {
     let mut limit = usize::MAX;
     loop {
@@ -233,7 +241,7 @@ fn lead(
                 changed.is_empty(),
                 "the verification command changed files:\n{changed}"
             );
-            if !push(tree, upstream, base, &mut batch)? {
+            if !push(tree, upstream, base, &mut batch, recheck)? {
                 continue;
             }
         }
@@ -247,7 +255,13 @@ fn lead(
     }
 }
 
-pub fn run(repo: &Path, upstream: &Upstream, tree: &Path, verify: &[OsString]) -> Result<Outcome> {
+pub fn run(
+    repo: &Path,
+    upstream: &Upstream,
+    tree: &Path,
+    verify: &[OsString],
+    recheck: Option<&str>,
+) -> Result<Outcome> {
     let changed = git(repo, &["status", "--porcelain"])?;
     ensure!(changed.is_empty(), "commit these changes first:\n{changed}");
     let tip = git(repo, &["rev-parse", "--verify", "HEAD^{commit}"])?;
@@ -277,7 +291,8 @@ pub fn run(repo: &Path, upstream: &Upstream, tree: &Path, verify: &[OsString]) -
     let outcome = if let Some(commit) = state.strip_prefix("landed ") {
         Ok(Outcome::Landed(commit.to_owned()))
     } else {
-        prepare_tree(repo, tree, &base).and_then(|()| lead(tree, &queue, &own, upstream, verify))
+        prepare_tree(repo, tree, &base)
+            .and_then(|()| lead(tree, &queue, &own, upstream, verify, recheck))
     };
     fs::remove_file(&own.path)?;
     drop(held);
