@@ -179,7 +179,7 @@ fn a_conflict_is_reported_and_leaves_the_change_untouched() {
 #[test]
 fn a_passing_recheck_replaces_another_verification_when_upstream_moved() {
     // (recheck, verifications)
-    for (recheck, runs) in [(None, 2), (Some("exit 1"), 2), (Some("test -e other"), 1)] {
+    for (recheck, runs) in [(None, 2), (Some("test -e other"), 1)] {
         let fixture = Fixture::new();
         let other = fixture.change("other", "other", "other");
         let change = fixture.change("change", "change", "change");
@@ -469,4 +469,57 @@ fn a_change_whose_file_the_failure_names_is_tried_first() {
     }
     // The first change, the batch, the failure on its own, one run just before the suspect, then the rest twice.
     assert_eq!(fixture.runs(), 6);
+}
+
+#[test]
+fn a_change_that_fails_the_recheck_does_not_delay_the_others() {
+    // (recheck, exit status of each change)
+    for (recheck, expected) in [
+        ("! { [ -e other ] && [ -e b ]; }", [0, 4, 0, 0]),
+        ("! { [ -e other ] && [ -e d ]; }", [0, 0, 0, 4]),
+    ] {
+        let fixture = Fixture::new();
+        let other = fixture.change("other", "other", "other");
+        let verify = format!(
+            "{GATHER} if [ -e b ] && ! [ -e other ]; then cd '{}'; git fetch -q origin main; git rebase -q FETCH_HEAD; git push -q origin HEAD:main; fi",
+            other.display()
+        );
+        let changes = ["a", "b", "c", "d"].map(|name| fixture.change(name, name, name));
+        let mut children = Vec::new();
+        for change in &changes {
+            children.push(
+                fixture
+                    .command(change, &["--recheck", recheck, "--", "sh", "-euc", &verify])
+                    .spawn()
+                    .unwrap(),
+            );
+            while fixture.runs() == 0 {
+                sleep(Duration::from_millis(20));
+            }
+        }
+        let statuses: Vec<_> = children
+            .into_iter()
+            .map(|child| child.wait_with_output().unwrap().status.code().unwrap())
+            .collect();
+        assert_eq!(statuses, expected);
+        // The first change alone, then the other three once.
+        assert_eq!(fixture.runs(), 2);
+    }
+}
+
+#[test]
+fn a_recheck_that_fails_without_any_change_blames_nobody() {
+    let fixture = Fixture::new();
+    let other = fixture.change("other", "other", "other");
+    let change = fixture.change("change", "change", "change");
+    let verify = format!("git -C '{}' push -q origin HEAD:main", other.display());
+    let output = fixture
+        .command(
+            &change,
+            &["--recheck", "exit 1", "--", "sh", "-euc", &verify],
+        )
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(5));
+    assert_eq!(fixture.upstream_files(), ["other", "shared"]);
 }

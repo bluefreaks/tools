@@ -2,7 +2,7 @@ use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::thread::sleep;
 use std::time::Duration;
 
@@ -84,59 +84,18 @@ fn stack_all(tree: &Path, base: &str, entries: Vec<Entry>) -> Result<(Vec<Stacke
     Ok((batch, left))
 }
 
-/// Push the verified batch. A change that conflicts with commits that arrived meanwhile leaves it. Returns false when the rest needs another verification.
-/// With `recheck`, that quick command replaces another verification, which would never end on a busy branch.
-fn push(
-    tree: &Path,
-    upstream: &Upstream,
-    mut base: String,
-    batch: &mut Vec<Stacked>,
-    recheck: Option<&str>,
-) -> Result<bool> {
-    loop {
-        let tip = upstream.fetch(tree)?;
-        if tip != base {
-            let Some(recheck) = recheck else {
-                return Ok(false);
-            };
-            let entries = std::mem::take(batch)
-                .into_iter()
-                .map(|stacked| stacked.entry);
-            *batch = stack_all(tree, &tip, entries.collect())?.0;
-            if batch.is_empty() {
-                return Ok(false);
-            }
-            let passed = Command::new("sh")
-                .args(["-euc", recheck])
-                .current_dir(tree)
-                .stdin(Stdio::null())
-                .stdout(std::io::stderr())
-                .status()
-                .context("start the recheck")?
-                .success();
-            if !passed {
-                return Ok(false);
-            }
-            base = tip;
-        }
-        let head = git(tree, &["rev-parse", "HEAD"])?;
-        let target = format!("{head}:refs/heads/{}", upstream.branch);
-        let pushed = git_command(tree, &["push", "--quiet", upstream.remote, &target])
-            .stdout(Stdio::null())
-            .status()
-            .context("start git push")?
-            .success();
-        if pushed {
-            return Ok(true);
-        }
-        let tip = upstream.fetch(tree)?;
-        if tip == base {
-            bail!("git push was refused");
-        }
-        if succeeds(tree, &["merge-base", "--is-ancestor", &head, &tip])? {
-            return Ok(true);
-        }
-    }
+/// What one more run of a check says about the batch.
+enum Checked {
+    Passes,
+    Rejected,
+    Broken(Outcome),
+}
+
+enum Pushed {
+    Landed,
+    /// The rest needs another round.
+    Again,
+    Broken(Outcome),
 }
 
 struct Queue<'a> {
@@ -179,6 +138,9 @@ impl Queue<'_> {
                 if let Some(outcome) = self.settle_failures(own, &base, &mut batch)? {
                     return Ok(outcome);
                 }
+                if batch.is_empty() {
+                    continue;
+                }
                 let mut withdrawn = false;
                 for stacked in &batch {
                     withdrawn |= stacked.entry.abandoned()?;
@@ -187,8 +149,13 @@ impl Queue<'_> {
                     self.note("a change was withdrawn during the verification")?;
                     continue;
                 }
-                if !push(self.tree, self.upstream, base, &mut batch, self.recheck)? {
-                    continue;
+                match self.push(base, &mut batch)? {
+                    Pushed::Landed => {}
+                    Pushed::Broken(outcome) => return Ok(outcome),
+                    Pushed::Again => match own.settled()? {
+                        Some(outcome) => return Ok(outcome),
+                        None => continue,
+                    },
                 }
                 self.note(&format!("landed {} change(s)", batch.len()))?;
             }
@@ -203,6 +170,64 @@ impl Queue<'_> {
         }
     }
 
+    /// Push the verified batch. On a new upstream, a change that conflicts or fails the recheck leaves it.
+    /// `recheck` replaces another verification, which would never end on a busy branch.
+    fn push(&self, mut base: String, batch: &mut Vec<Stacked>) -> Result<Pushed> {
+        loop {
+            let tip = self.upstream.fetch(self.tree)?;
+            if tip != base {
+                let Some(recheck) = self.recheck else {
+                    return Ok(Pushed::Again);
+                };
+                let entries = std::mem::take(batch)
+                    .into_iter()
+                    .map(|stacked| stacked.entry);
+                *batch = stack_all(self.tree, &tip, entries.collect())?.0;
+                let command = ["sh", "-euc", recheck].map(OsString::from);
+                let verification = self.verification(&command);
+                loop {
+                    match self.reject_culprit(&verification, recheck, &tip, batch)? {
+                        Checked::Passes => break,
+                        Checked::Rejected => {}
+                        Checked::Broken(outcome) => return Ok(Pushed::Broken(outcome)),
+                    }
+                }
+                if batch.is_empty() {
+                    return Ok(Pushed::Again);
+                }
+                base = tip;
+            }
+            let head = git(self.tree, &["rev-parse", "HEAD"])?;
+            let target = format!("{head}:refs/heads/{}", self.upstream.branch);
+            let pushed = git_command(
+                self.tree,
+                &["push", "--quiet", self.upstream.remote, &target],
+            )
+            .stdout(Stdio::null())
+            .status()
+            .context("start git push")?
+            .success();
+            if pushed {
+                return Ok(Pushed::Landed);
+            }
+            let tip = self.upstream.fetch(self.tree)?;
+            if tip == base {
+                bail!("git push was refused");
+            }
+            if succeeds(self.tree, &["merge-base", "--is-ancestor", &head, &tip])? {
+                return Ok(Pushed::Landed);
+            }
+        }
+    }
+
+    fn verification<'a>(&'a self, command: &'a [OsString]) -> Verification<'a> {
+        Verification {
+            tree: self.tree,
+            command,
+            report: self.path.with_extension("failed"),
+        }
+    }
+
     /// Verify the batch, and reject changes until the rest passes. Returns the outcome when the own change is the culprit.
     fn settle_failures(
         &self,
@@ -210,12 +235,7 @@ impl Queue<'_> {
         base: &str,
         batch: &mut Vec<Stacked>,
     ) -> Result<Option<Outcome>> {
-        let verification = Verification {
-            tree: self.tree,
-            command: self.verify,
-            report: self.path.with_extension("failed"),
-        };
-        let log = self.path.with_extension("log");
+        let verification = self.verification(self.verify);
         loop {
             self.note(&format!("verifying {} change(s) on {base}", batch.len()))?;
             let failed = verification.failures(&[], None)?;
@@ -225,42 +245,61 @@ impl Queue<'_> {
             let mut rejected = false;
             // The quickest first: its culprit often fails the slower ones too.
             for check in failed {
-                // The first run shared the machine with the other checks, so only a failure on its own counts.
-                while !verification
-                    .failures(std::slice::from_ref(&check), Some(&log))?
-                    .is_empty()
-                {
-                    let commits: Vec<&str> = batch
-                        .iter()
-                        .map(|stacked| stacked.commit.as_str())
-                        .collect();
-                    let Some(index) = verification.culprit(&check, base, &commits, &log)? else {
-                        self.note(&format!("{} fails without any change", describe(&check)))?;
-                        std::io::copy(&mut File::open(&log)?, &mut std::io::stderr())?;
-                        return Ok(Some(Outcome::Broken(describe(&check).to_owned())));
-                    };
-                    let culprit = batch.remove(index);
-                    self.note(&format!(
-                        "rejected {} for {}",
-                        culprit.entry.tip,
-                        describe(&check)
-                    ))?;
-                    self.explain(&culprit, &check, base, &batch[..index], &log)?;
-                    culprit.entry.settle("rejected")?;
-                    if culprit.entry.path == own.path {
-                        return own.settled();
+                loop {
+                    match self.reject_culprit(&verification, &check, base, batch)? {
+                        Checked::Passes => break,
+                        Checked::Rejected => rejected = true,
+                        Checked::Broken(outcome) => return Ok(Some(outcome)),
                     }
-                    let rest = std::mem::take(batch)
-                        .into_iter()
-                        .map(|stacked| stacked.entry);
-                    *batch = stack_all(self.tree, base, rest.collect())?.0;
-                    rejected = true;
+                    if let Some(outcome) = own.settled()? {
+                        return Ok(Some(outcome));
+                    }
                 }
             }
-            if !rejected {
+            if !rejected || batch.is_empty() {
                 return Ok(None);
             }
         }
+    }
+
+    /// Run one check alone, since only a failure without the load of the others counts, and reject the change that fails it.
+    fn reject_culprit(
+        &self,
+        verification: &Verification,
+        check: &str,
+        base: &str,
+        batch: &mut Vec<Stacked>,
+    ) -> Result<Checked> {
+        let log = self.path.with_extension("log");
+        if batch.is_empty()
+            || verification
+                .failures(&[check.to_owned()], Some(&log))?
+                .is_empty()
+        {
+            return Ok(Checked::Passes);
+        }
+        let commits: Vec<&str> = batch
+            .iter()
+            .map(|stacked| stacked.commit.as_str())
+            .collect();
+        let Some(index) = verification.culprit(check, base, &commits, &log)? else {
+            self.note(&format!("{} fails without any change", describe(check)))?;
+            std::io::copy(&mut File::open(&log)?, &mut std::io::stderr())?;
+            return Ok(Checked::Broken(Outcome::Broken(describe(check).to_owned())));
+        };
+        let culprit = batch.remove(index);
+        self.note(&format!(
+            "rejected {} for {}",
+            culprit.entry.tip,
+            describe(check)
+        ))?;
+        self.explain(&culprit, check, base, &batch[..index], &log)?;
+        culprit.entry.settle("rejected")?;
+        let rest = std::mem::take(batch)
+            .into_iter()
+            .map(|stacked| stacked.entry);
+        *batch = stack_all(self.tree, base, rest.collect())?.0;
+        Ok(Checked::Rejected)
     }
 
     fn explain(
