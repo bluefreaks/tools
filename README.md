@@ -58,8 +58,7 @@ BLUE FREAKS の開発・運用で使うコマンドラインツール集です�
 | 移行 SQL とトランザクション境界を Squawk で検査する | [`squawk-migration-check`](crates/squawk-migration-check/README.md) |
 | SVG の曲線を Dart のソースに変換する | [`svg-path-pack`](crates/svg-path-pack/README.md) |
 | プロバイダを共有して Terraform を初期化・検証する | [`terraform-check`](crates/terraform-check/README.md) |
-| Terraform のプラン、状態、適用記録を照合する | [`terraform-evidence`](crates/terraform-evidence/README.md) |
-| Terraform の自動適用前に手動確認が必要な変更を抽出する | [`terraform-plan-review`](crates/terraform-plan-review/README.md) |
+| Terraform のプランを審査し、状態と適用記録を照合する | [`terraform-evidence`](crates/terraform-evidence/README.md) |
 | 一時ディレクトリを分けてモデルごとに TLC を実行する | [`tlc-run`](crates/tlc-run/README.md) |
 | 共有ブランチで着手すべき項目を選び、検証したコミットをまとめて入れる | [`git-trunk`](crates/git-trunk/README.md) |
 | Git の追跡対象を選んで検証や整形を実行する | [`tracked-file-run`](crates/tracked-file-run/README.md) |

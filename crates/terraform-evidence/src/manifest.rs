@@ -6,6 +6,8 @@ use regex::Regex;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+use crate::review::Pending;
+
 #[derive(Parser)]
 pub struct Args {
     /// JSON object mapping environments to expected string maps
@@ -22,6 +24,9 @@ pub struct Args {
     /// Emit an evidence envelope containing version and digest
     #[arg(long)]
     receipt: bool,
+    /// Changes the applied revision still leaves out, as JSON; empty when there are none
+    #[arg(long, requires = "receipt", default_value = "")]
+    pending: String,
 }
 
 pub fn run(args: Args) -> Result<()> {
@@ -99,10 +104,13 @@ pub fn run(args: Args) -> Result<()> {
     if args.receipt {
         let canonical = serialized.replace('\u{7f}', "\\u007f");
         let digest = format!("{:x}", Sha256::digest(canonical));
-        println!(
-            "{}",
-            json!({ "digest": digest, "manifest": manifest, "version": 1 })
-        );
+        let mut envelope = json!({ "digest": digest, "manifest": manifest, "version": 1 });
+        if !args.pending.is_empty() {
+            let pending: Pending =
+                serde_json::from_str(&args.pending).context("invalid --pending JSON")?;
+            envelope["pending"] = serde_json::to_value(pending)?;
+        }
+        println!("{envelope}");
     } else {
         println!("{serialized}");
     }

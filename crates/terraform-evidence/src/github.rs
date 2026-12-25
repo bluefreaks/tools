@@ -15,6 +15,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use wait_timeout::ChildExt;
 
+use crate::review::Pending;
+
 #[derive(Parser)]
 pub struct Publish {
     #[arg(long)]
@@ -71,6 +73,19 @@ pub struct Deployment {
     pub source_ref: String,
     pub sha: String,
     task: String,
+    #[serde(default)]
+    payload: Value,
+}
+
+impl Deployment {
+    /// What this record left unapplied, or `None` when it covers its whole revision.
+    pub fn pending(&self) -> Result<Option<Pending>> {
+        self.payload
+            .get("pending")
+            .map(|pending| serde_json::from_value(pending.clone()))
+            .transpose()
+            .context("invalid pending changes in a Terraform deployment record")
+    }
 }
 
 #[derive(Deserialize)]

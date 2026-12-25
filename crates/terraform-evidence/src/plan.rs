@@ -6,7 +6,7 @@ use std::{
     io::{self, Write},
     os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Command,
 };
 
 use anyhow::{Context, Result, bail, ensure};
@@ -16,7 +16,6 @@ use serde_json::Value;
 
 #[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum Mode {
-    Apply,
     Drift,
     Plan,
     Reconcile,
@@ -51,11 +50,8 @@ pub struct Args {
     output: PathBuf,
     #[arg(long)]
     summary: PathBuf,
-    /// Policy executable used for automatic reconciliation only
-    #[arg(long, required_if_eq("mode", "reconcile"))]
-    review_program: Option<PathBuf>,
-    #[arg(long)]
-    review_arg: Vec<OsString>,
+    #[command(flatten)]
+    review: super::review::Options,
 }
 
 struct TemporaryPlan<'a> {
@@ -195,8 +191,11 @@ fn terraform(args: &Args) -> Command {
 fn plan_exit(args: &Args) -> Result<u8> {
     let mut command = terraform(args);
     command.arg("plan");
+    if matches!(args.mode, Mode::Drift | Mode::Plan) {
+        command.arg("-lock=false");
+    }
     if args.mode == Mode::Drift {
-        command.args(["-lock=false", "-json"]);
+        command.arg("-json");
     }
     command
         .arg("-detailed-exitcode")
@@ -311,39 +310,6 @@ fn report_drift(args: &Args, plan: Plan) -> Result<()> {
     Ok(())
 }
 
-fn review(args: &Args, code: u8, raw: &[u8]) -> Result<()> {
-    let Some(program) = args.review_program.as_ref() else {
-        bail!("missing Terraform reconciliation policy executable");
-    };
-    let mut input = tempfile::tempfile()?;
-    input.write_all(raw)?;
-    use std::io::{Seek, SeekFrom};
-    input.seek(SeekFrom::Start(0))?;
-    let reasons = super::command_output(
-        Command::new(program)
-            .args(&args.review_arg)
-            .arg(code.to_string())
-            .arg(&args.environment)
-            .stdin(Stdio::from(input)),
-        "Terraform reconciliation policy",
-    )?;
-    let text =
-        String::from_utf8(reasons.stdout).context("non-UTF-8 Terraform reconciliation review")?;
-    if !text.trim().is_empty() {
-        append(
-            &args.summary,
-            &format!(
-                "### Manual review ({})\n\n{}",
-                args.environment,
-                text.trim_end()
-            ),
-        )?;
-        set_output(args, "review_required", true)?;
-        bail!("Terraform requires manual review for {}.", args.environment);
-    }
-    Ok(())
-}
-
 fn show_changes(args: &Args, plan: Plan) -> Result<()> {
     let mut summary = format!("### Terraform plan changes ({})\n", args.environment);
     use std::fmt::Write as _;
@@ -396,15 +362,12 @@ pub fn run(args: Args) -> Result<u8> {
         return Ok(code);
     }
 
-    if args.mode == Mode::Reconcile || args.mode == Mode::Drift || code == 2 {
+    if args.mode == Mode::Drift || code == 2 {
         let raw = super::command_output(
             terraform(&args).args(["show", "-json"]).arg(&args.plan),
             "terraform show",
         )?
         .stdout;
-        if args.mode == Mode::Reconcile {
-            review(&args, code, &raw)?;
-        }
         let plan: Plan = serde_json::from_slice(&raw).context("invalid terraform plan JSON")?;
         ensure!(
             plan.format_version.starts_with("1."),
@@ -415,12 +378,38 @@ pub fn run(args: Args) -> Result<u8> {
             return Ok(0);
         }
         if code == 2 {
+            let changed = plan
+                .resource_changes
+                .iter()
+                .filter(|change| change.mutates())
+                .map(|change| change.address.clone())
+                .collect();
             show_changes(&args, plan)?;
             ensure!(
                 args.mode != Mode::Recover,
                 "Unfinished write and non-empty plan in {}.",
                 args.environment
             );
+            let graph = super::command_output(
+                terraform(&args).args(["graph", "-type=plan"]),
+                "terraform graph",
+            )?;
+            if let Some(pending) = args.review.review(
+                &raw,
+                &graph.stdout,
+                changed,
+                &args.environment,
+                &args.summary,
+            )? {
+                ensure!(
+                    args.mode == Mode::Reconcile,
+                    "{} needs approval before this plan may be applied.",
+                    args.environment
+                );
+                set_output(&args, "pending", serde_json::to_string(&pending)?)?;
+                set_output(&args, "ready", true)?;
+                return Ok(0);
+            }
         }
     }
     ensure!(
@@ -428,6 +417,6 @@ pub fn run(args: Args) -> Result<u8> {
         "Terraform did not produce a saved plan"
     );
     set_output(&args, "ready", true)?;
-    saved.keep = matches!(args.mode, Mode::Apply | Mode::Reconcile);
+    saved.keep = args.mode == Mode::Reconcile;
     Ok(0)
 }

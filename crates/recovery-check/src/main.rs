@@ -50,13 +50,6 @@ enum Command {
         #[arg(long)]
         file: PathBuf,
     },
-    /// Check a Terraform Cloud Run v2 template pair read as JSON from stdin.
-    ImageSwap {
-        #[arg(long)]
-        prefix: String,
-        #[arg(long)]
-        digest: Option<String>,
-    },
     /// Compare desired state with live Google Cloud resources.
     Parity {
         #[arg(long)]
@@ -153,24 +146,6 @@ fn main() -> Result<()> {
             .context("Recovery plan rejected")
         }
         Command::Desired { file } => read_json::<config::Desired>(&file)?.validate(),
-        Command::ImageSwap { prefix, digest } => {
-            ensure!(
-                digest.as_deref().is_none_or(recovery_check::is_digest),
-                "invalid desired image digest"
-            );
-            let templates: Templates = serde_json::from_reader(io::stdin().lock())
-                .context("read template pair from stdin")?;
-            let errors = recovery_check::image_swap(
-                &templates.before,
-                &templates.after,
-                &prefix,
-                digest.as_deref(),
-            );
-            if !errors.is_empty() {
-                bail!("{}", errors.join("\n"));
-            }
-            Ok(())
-        }
         Command::Parity {
             config,
             desired,

@@ -2,7 +2,9 @@ mod check_inputs;
 mod github;
 mod manifest;
 mod plan;
+mod preview;
 mod reconcile;
+mod review;
 mod sources;
 
 use std::{
@@ -25,6 +27,8 @@ struct Args {
 enum Operation {
     /// Run Terraform init and a plan, and record its outcome
     Plan(plan::Args),
+    /// Plan a local revision in CI and report the changes that need approval
+    Preview(preview::Args),
     /// Confirm a Terraform source revision against CI and deployment records
     Reconcile(reconcile::Args),
     /// Compare a deploy revision with the applied revision and caller pathspecs on stdin
@@ -76,6 +80,7 @@ fn read_json(path: &Path) -> Result<serde_json::Value> {
 fn main() -> ExitCode {
     let result = match Args::parse().command {
         Operation::Plan(args) => plan::run(args),
+        Operation::Preview(args) => preview::run(args).map(|()| 0),
         Operation::Reconcile(args) => reconcile::run(args).map(|()| 0),
         Operation::SourcesSatisfied(args) => sources::compare(args).map(|()| 0),
         Operation::CheckReceipt(args) => sources::receipt(args).map(|()| 0),
