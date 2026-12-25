@@ -179,6 +179,14 @@ impl Queue<'_> {
                 if let Some(outcome) = self.settle_failures(own, &base, &mut batch)? {
                     return Ok(outcome);
                 }
+                let mut withdrawn = false;
+                for stacked in &batch {
+                    withdrawn |= stacked.entry.abandoned()?;
+                }
+                if withdrawn {
+                    self.note("a change was withdrawn during the verification")?;
+                    continue;
+                }
                 if !push(self.tree, self.upstream, base, &mut batch, self.recheck)? {
                     continue;
                 }

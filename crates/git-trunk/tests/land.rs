@@ -368,3 +368,41 @@ fn a_waiting_change_that_conflicts_with_upstream_is_told_while_others_are_verifi
     fs::write(fixture.path("go2"), "").unwrap();
     assert!(two.wait().unwrap().success());
 }
+
+#[test]
+fn a_change_withdrawn_during_its_verification_is_not_landed() {
+    let fixture = Fixture::new();
+    let verify = format!(
+        "{GATHER} if [ -e b ]; then touch \"$ROOT/both\"; while [ ! -e \"$ROOT/go\" ]; do sleep 0.05; done; fi"
+    );
+    let mut children = fixture.start_all(["a", "b", "c", "d"], &verify);
+    while !fixture.path("both").exists() {
+        sleep(Duration::from_millis(20));
+    }
+    // One of the waiting changes that does not lead.
+    let leader = children[1..]
+        .iter()
+        .position(|child| {
+            Command::new("pgrep")
+                .args(["-P", &child.id().to_string()])
+                .output()
+                .unwrap()
+                .status
+                .success()
+        })
+        .unwrap()
+        + 1;
+    let withdrawn = if leader == 3 { 2 } else { 3 };
+    children[withdrawn].kill().unwrap();
+    children.remove(withdrawn).wait().unwrap();
+    fs::write(fixture.path("go"), "").unwrap();
+    for child in children {
+        assert!(child.wait_with_output().unwrap().status.success());
+    }
+    let left = if withdrawn == 3 {
+        ["a", "b", "c", "shared"]
+    } else {
+        ["a", "b", "d", "shared"]
+    };
+    assert_eq!(fixture.upstream_files(), left);
+}

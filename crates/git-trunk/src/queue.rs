@@ -1,5 +1,5 @@
 use std::fs::{self, File, OpenOptions, TryLockError};
-use std::io::{ErrorKind, Read, Write};
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -17,6 +17,18 @@ impl Entry {
         let name = self.path.file_name().unwrap_or_default();
         self.path
             .with_file_name(format!(".{}.log", name.to_string_lossy()))
+    }
+
+    /// True when the process that waited on this entry stopped. Its author no longer asks to land the change.
+    pub fn abandoned(&self) -> Result<bool> {
+        let Ok(file) = File::open(&self.path) else {
+            return Ok(true);
+        };
+        match file.try_lock() {
+            Ok(()) => Ok(true),
+            Err(TryLockError::WouldBlock) => Ok(false),
+            Err(TryLockError::Error(error)) => Err(error.into()),
+        }
     }
 
     /// Tell the process that waits on this entry how its change ended.
@@ -87,26 +99,21 @@ pub fn waiting(queue: &Path, own: &Entry) -> Result<Vec<Entry>> {
         if path == own.path || hidden {
             continue;
         }
-        let Ok(mut file) = OpenOptions::new().read(true).open(&path) else {
+        let mut entry = Entry {
+            path,
+            tip: String::new(),
+        };
+        if entry.abandoned()? {
+            remove(&entry.log())?;
+            remove(&entry.path)?;
+            continue;
+        }
+        let Ok(state) = fs::read_to_string(&entry.path) else {
             continue; // Its process finished since the directory was read.
         };
-        match file.try_lock() {
-            // Its process may be removing the entry at this moment.
-            Ok(()) => {
-                let tip = String::new();
-                let entry = Entry { path, tip };
-                remove(&entry.log())?;
-                remove(&entry.path)?;
-            }
-            Err(TryLockError::WouldBlock) => {
-                let mut tip = String::new();
-                file.read_to_string(&mut tip)?;
-                let entry = Entry { path, tip };
-                if entry.tip.len() == own.tip.len() {
-                    entries.push(entry);
-                }
-            }
-            Err(TryLockError::Error(error)) => return Err(error.into()),
+        if state.len() == own.tip.len() {
+            entry.tip = state;
+            entries.push(entry);
         }
     }
     Ok(entries)
