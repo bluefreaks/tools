@@ -37,6 +37,9 @@ enum Mode {
         /// Dedicated worktree for verification. Created when missing; uncommitted changes in it are discarded.
         #[arg(long)]
         tree: PathBuf,
+        /// Change to land instead of the current worktree. The caller needs no worktree for it.
+        #[arg(long)]
+        commit: Option<String>,
         /// Quick shell command that decides whether verified commits may move onto a newer upstream. Without it, they are verified again.
         #[arg(long)]
         recheck: Option<String>,
@@ -58,6 +61,7 @@ fn run(cli: &Cli) -> Result<ExitCode> {
         }
         Mode::Land {
             tree,
+            commit,
             recheck,
             verify,
         } => {
@@ -65,6 +69,7 @@ fn run(cli: &Cli) -> Result<ExitCode> {
             Ok(
                 match land::run(
                     &repo,
+                    commit.as_deref(),
                     &upstream,
                     &std::path::absolute(tree)?,
                     verify,
