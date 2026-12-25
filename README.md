@@ -66,7 +66,7 @@ BLUE FREAKS の開発・運用で使うコマンドラインツール集です�
 | WebP が静止画か指定フレーム数以上の動画かを検査する | [`webp-frames-check`](crates/webp-frames-check/README.md) |
 | Xcode のビルド設定と成果物を検証する | [`xcode-build-tools`](crates/xcode-build-tools/README.md) |
 
-[Releases](https://github.com/bluefreaks/tools/releases) から OS (Linux / macOS) と CPU (ARM64 / x86_64) に合う `tools-*.tar.gz` をダウンロードして展開します。使うコマンドを `PATH` の通った場所に置き、引数は `--help` で確認します。
+[Releases](https://github.com/bluefreaks/tools/releases) から環境 (Linux の ARM64 / x86_64、macOS の ARM64) に合う `tools-*.tar.gz` をダウンロードして展開します。使うコマンドを `PATH` の通った場所に置き、引数は `--help` で確認します。
 
 対応範囲は BLUE FREAKS の必要に応じて決めます。外部向けの互換性維持や個別サポートは保証しません。
 
