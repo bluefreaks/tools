@@ -20,7 +20,7 @@ mod plan;
 mod restore;
 
 #[derive(Parser)]
-#[command(version, about = "Validate recovery infrastructure and image rollouts")]
+#[command(about = "Validate recovery infrastructure and image rollouts")]
 struct Options {
     #[command(subcommand)]
     command: Command,

@@ -1,6 +1,5 @@
 [package]
 name = "design-token-compile"
-version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true

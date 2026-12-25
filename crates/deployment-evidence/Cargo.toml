@@ -1,7 +1,6 @@
 [package]
 name = "deployment-evidence"
 description = "Verify immutable deployment inputs and temporal evidence"
-version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true

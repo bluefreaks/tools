@@ -1,6 +1,5 @@
 [package]
 name = "dart-localized-routes"
-version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true

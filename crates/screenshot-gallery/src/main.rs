@@ -13,7 +13,7 @@ mod render;
 const SHEET: &str = "contact_sheet.png";
 
 #[derive(Parser)]
-#[command(about, version)]
+#[command(about)]
 struct Args {
     /// Directory containing one subdirectory per screenshot target.
     #[arg(long)]

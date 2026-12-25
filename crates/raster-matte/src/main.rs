@@ -16,7 +16,7 @@ mod matte;
 mod raster;
 
 #[derive(Parser)]
-#[command(about, version)]
+#[command(about)]
 struct Args {
     /// Base directory for all paths in the manifest.
     #[arg(long)]

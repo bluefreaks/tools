@@ -17,7 +17,7 @@ use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
-#[command(version, about = "Collect Terraform plan and public output evidence")]
+#[command(about = "Collect Terraform plan and public output evidence")]
 struct Args {
     #[command(subcommand)]
     command: Operation,

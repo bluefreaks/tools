@@ -16,7 +16,7 @@ const METHODS: [&str; 8] = [
 ];
 
 #[derive(Parser)]
-#[command(version, about)]
+#[command(about)]
 struct Cli {
     #[command(subcommand)]
     command: Command,

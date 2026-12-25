@@ -59,7 +59,10 @@ fn main() -> Result<()> {
         .map(|source| root.join(source))
         .collect();
     let mut input_hash = Sha256::new();
-    digest_input(&mut input_hash, env!("CARGO_PKG_VERSION").as_bytes());
+    digest_input(
+        &mut input_hash,
+        &fs::read(std::env::current_exe()?).context("Reading this executable")?,
+    );
     digest_input(&mut input_hash, &manifest);
     let local_inputs = build.local_inputs.iter().map(|input| root.join(input));
     for source in local_sources.iter().cloned().chain(local_inputs) {

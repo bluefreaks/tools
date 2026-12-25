@@ -9,7 +9,7 @@ use clap::Parser;
 use svgtypes::{PathParser, PathSegment};
 
 #[derive(Parser)]
-#[command(about, version)]
+#[command(about)]
 struct Args {
     /// SVG with one named path per output constant.
     input: PathBuf,

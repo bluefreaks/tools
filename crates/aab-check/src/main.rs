@@ -22,7 +22,7 @@ const MAX_CENTRAL_FIELDS: usize = 3 * u16::MAX as usize;
 const MAX_LOCAL_FIELDS: usize = 2 * u16::MAX as usize;
 
 #[derive(Parser)]
-#[command(version, about)]
+#[command(about)]
 struct Args {
     #[arg(value_name = "AAB")]
     bundle: PathBuf,

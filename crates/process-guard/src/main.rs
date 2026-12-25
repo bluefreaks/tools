@@ -14,7 +14,7 @@ use rustix::net::{AddressFamily, SocketType, bind, socket};
 use rustix::process::{Pid, Signal, kill_process_group, setsid};
 
 #[derive(Parser)]
-#[command(version, about = "Run bounded and isolated Unix developer tooling")]
+#[command(about = "Run bounded and isolated Unix developer tooling")]
 struct Cli {
     #[command(subcommand)]
     action: Action,

@@ -1,7 +1,6 @@
 [package]
 name = "deployment-cutover"
 description = "Run a fenced migration using caller-supplied deployment hooks"
-version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true

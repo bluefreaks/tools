@@ -1,7 +1,6 @@
 [package]
 name = "play-release"
 description = "Verify and deliver Google Play release edits"
-version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true

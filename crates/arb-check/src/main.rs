@@ -11,7 +11,7 @@ use glob::{MatchOptions, glob_with};
 use serde::{Deserialize, de::IgnoredAny};
 
 #[derive(Parser)]
-#[command(version, about)]
+#[command(about)]
 struct Args {
     #[arg(long, help = "Android locale-config XML with the required languages")]
     locales: PathBuf,
