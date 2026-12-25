@@ -30,11 +30,15 @@ enum Mode {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Policy {
     task_selector: String,
     full_output: String,
     full_paths: Vec<String>,
     tool_config_paths: Vec<String>,
+    /// Release assets that map each command of a GitHub-released tool to a hash of its inputs.
+    #[serde(default)]
+    command_manifests: BTreeMap<String, String>,
     tool_tags: BTreeMap<String, ToolTags>,
     outputs: BTreeMap<String, Vec<String>>,
     full_outputs: BTreeMap<String, Vec<String>>,
@@ -101,7 +105,7 @@ fn main() -> Result<()> {
     let policy: Policy = serde_json::from_slice(&raw).context("invalid CI policy JSON")?;
     let flags = match args.mode {
         Mode::Workflow => workflow(&args, &policy)?,
-        Mode::Native => native(&args, &policy.native)?,
+        Mode::Native => native(&args, &policy)?,
     };
     for name in flags.keys() {
         ensure!(
@@ -190,7 +194,7 @@ fn git_show(root: &Path, revision: &str, path: &str) -> Result<Option<String>> {
     ))
 }
 
-fn changed_tools(args: &Args, path: &str) -> Result<Option<BTreeSet<String>>> {
+fn changed_tools(args: &Args, policy: &Policy, path: &str) -> Result<Option<BTreeSet<String>>> {
     let before = git_show(&args.root, &args.base, path)?;
     let after = git_show(&args.root, &args.head, path)?;
     let (Some(before), Some(after)) = (before, after) else {
@@ -209,14 +213,85 @@ fn changed_tools(args: &Args, path: &str) -> Result<Option<BTreeSet<String>>> {
     if before_config != after_config {
         return Ok(None);
     }
-    Ok(Some(
-        before_tools
+    let mut changed = BTreeSet::new();
+    for tool in before_tools.keys().chain(after_tools.keys()) {
+        let (before, after) = (before_tools.get(tool), after_tools.get(tool));
+        if before != after {
+            changed.extend(changed_commands(policy, tool, before, after));
+        }
+    }
+    Ok(Some(changed))
+}
+
+/// Name each changed command as `tool/command`. Name the whole tool when the commands
+/// cannot be compared or the policy has no tags for one of them.
+fn changed_commands(
+    policy: &Policy,
+    tool: &str,
+    before: Option<&toml::Value>,
+    after: Option<&toml::Value>,
+) -> BTreeSet<String> {
+    let whole = || BTreeSet::from([tool.to_owned()]);
+    let Some(asset) = policy.command_manifests.get(tool) else {
+        return whole();
+    };
+    let commands = (|| -> Result<_> {
+        let before = version(before).context("no previous version")?;
+        let after = version(after).context("no current version")?;
+        ensure!(before != after, "version {after} did not change");
+        let before = manifest(tool, before, asset)?;
+        let after = manifest(tool, after, asset)?;
+        Ok(before
             .keys()
-            .chain(after_tools.keys())
-            .filter(|key| before_tools.get(*key) != after_tools.get(*key))
-            .cloned()
-            .collect(),
-    ))
+            .chain(after.keys())
+            .filter(|command| before.get(*command) != after.get(*command))
+            .map(|command| format!("{tool}/{command}"))
+            .collect::<BTreeSet<_>>())
+    })();
+    match commands {
+        Ok(commands)
+            if commands
+                .iter()
+                .all(|name| policy.tool_tags.contains_key(name)) =>
+        {
+            commands
+        }
+        Ok(_) => whole(),
+        Err(error) => {
+            eprintln!("Treating every command of {tool} as changed: {error:#}");
+            whole()
+        }
+    }
+}
+
+fn version(tool: Option<&toml::Value>) -> Option<&str> {
+    match tool? {
+        toml::Value::String(version) => Some(version),
+        toml::Value::Array(locked) => match locked.as_slice() {
+            [only] => only.get("version")?.as_str(),
+            _ => None,
+        },
+        table => table.get("version")?.as_str(),
+    }
+}
+
+fn manifest(tool: &str, version: &str, asset: &str) -> Result<BTreeMap<String, String>> {
+    let repository = tool
+        .strip_prefix("github:")
+        .context("only GitHub releases have command manifests")?;
+    let text = run(Command::new("gh").args([
+        "release",
+        "download",
+        &format!("v{version}"),
+        "--repo",
+        repository,
+        "--pattern",
+        asset,
+        "--output",
+        "-",
+    ]))?;
+    serde_json::from_str(&text)
+        .with_context(|| format!("invalid {asset} in {repository} v{version}"))
 }
 
 fn workflow(args: &Args, policy: &Policy) -> Result<Flags> {
@@ -235,7 +310,7 @@ fn workflow(args: &Args, policy: &Policy) -> Result<Flags> {
                 break;
             }
             scoped = true;
-            let Some(tools) = changed_tools(args, path)? else {
+            let Some(tools) = changed_tools(args, policy, path)? else {
                 full = true;
                 break;
             };
@@ -308,9 +383,10 @@ fn workflow(args: &Args, policy: &Policy) -> Result<Flags> {
     Ok(out)
 }
 
-fn native(args: &Args, policy: &NativePolicy) -> Result<Flags> {
+fn native(args: &Args, policy: &Policy) -> Result<Flags> {
+    let native = &policy.native;
     let all = || {
-        policy
+        native
             .platforms
             .keys()
             .map(|name| (name.clone(), true))
@@ -323,22 +399,22 @@ fn native(args: &Args, policy: &NativePolicy) -> Result<Flags> {
             paths(args, &[&args.base, &args.head], patterns)
         }
     };
-    if args.base.bytes().all(|b| b == b'0') || !changed(&policy.shared_paths)?.is_empty() {
+    if args.base.bytes().all(|b| b == b'0') || !changed(&native.shared_paths)?.is_empty() {
         return Ok(all());
     }
     let mut flags = Flags::new();
-    for (name, platform) in &policy.platforms {
+    for (name, platform) in &native.platforms {
         flags.insert(name.clone(), !changed(&platform.paths)?.is_empty());
     }
-    for path in changed(&policy.tool_config_paths)? {
-        let Some(tools) = changed_tools(args, &path)? else {
+    for path in changed(&native.tool_config_paths)? {
+        let Some(tools) = changed_tools(args, policy, &path)? else {
             return Ok(all());
         };
-        if policy.shared_tools.iter().any(|tool| tools.contains(tool)) {
+        if native.shared_tools.iter().any(|tool| tools.contains(tool)) {
             return Ok(all());
         }
         for (name, enabled) in &mut flags {
-            *enabled |= policy.platforms[name]
+            *enabled |= native.platforms[name]
                 .tools
                 .iter()
                 .any(|tool| tools.contains(tool));
