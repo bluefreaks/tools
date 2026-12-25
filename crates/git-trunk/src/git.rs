@@ -80,19 +80,3 @@ impl<'a> Upstream<'a> {
         Ok(tip)
     }
 }
-
-pub fn reset(tree: &Path, commit: &str) -> Result<()> {
-    if succeeds(
-        tree,
-        &["rev-parse", "--verify", "--quiet", "CHERRY_PICK_HEAD"],
-    )? {
-        git(tree, &["cherry-pick", "--abort"])?;
-    }
-    git(
-        tree,
-        &["checkout", "--quiet", "--force", "--detach", commit],
-    )?;
-    // Ignored files stay: they are the caches that make the next run fast.
-    git(tree, &["clean", "--quiet", "--force", "-d"])?;
-    Ok(())
-}
