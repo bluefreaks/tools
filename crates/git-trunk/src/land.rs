@@ -218,38 +218,44 @@ impl Queue<'_> {
         let log = self.path.with_extension("log");
         loop {
             self.note(&format!("verifying {} change(s) on {base}", batch.len()))?;
-            let mut suspects = verification.failures(&[], None)?;
+            let failed = verification.failures(&[], None)?;
+            if !failed.is_empty() {
+                self.note(&format!("failed: {}", describe(&failed.join(" "))))?;
+            }
             let mut rejected = false;
-            while !suspects.is_empty() {
-                self.note(&format!("failed: {}", describe(&suspects.join(" "))))?;
-                // The same commit again, without the load of the other checks.
-                suspects = verification.failures(&suspects, Some(&log))?;
-                let Some(check) = suspects.first() else { break };
-                let commits: Vec<&str> = batch
-                    .iter()
-                    .map(|stacked| stacked.commit.as_str())
-                    .collect();
-                let Some(index) = verification.culprit(check, base, &commits, &log)? else {
-                    self.note(&format!("{} fails without any change", describe(check)))?;
-                    std::io::copy(&mut File::open(&log)?, &mut std::io::stderr())?;
-                    return Ok(Some(Outcome::Broken(describe(check).to_owned())));
-                };
-                let culprit = batch.remove(index);
-                self.note(&format!(
-                    "rejected {} for {}",
-                    culprit.entry.tip,
-                    describe(check)
-                ))?;
-                self.explain(&culprit, check, base, &batch[..index], &log)?;
-                culprit.entry.settle("rejected")?;
-                if culprit.entry.path == own.path {
-                    return own.settled();
+            // The quickest first: its culprit often fails the slower ones too.
+            for check in failed {
+                // The first run shared the machine with the other checks, so only a failure on its own counts.
+                while !verification
+                    .failures(std::slice::from_ref(&check), Some(&log))?
+                    .is_empty()
+                {
+                    let commits: Vec<&str> = batch
+                        .iter()
+                        .map(|stacked| stacked.commit.as_str())
+                        .collect();
+                    let Some(index) = verification.culprit(&check, base, &commits, &log)? else {
+                        self.note(&format!("{} fails without any change", describe(&check)))?;
+                        std::io::copy(&mut File::open(&log)?, &mut std::io::stderr())?;
+                        return Ok(Some(Outcome::Broken(describe(&check).to_owned())));
+                    };
+                    let culprit = batch.remove(index);
+                    self.note(&format!(
+                        "rejected {} for {}",
+                        culprit.entry.tip,
+                        describe(&check)
+                    ))?;
+                    self.explain(&culprit, &check, base, &batch[..index], &log)?;
+                    culprit.entry.settle("rejected")?;
+                    if culprit.entry.path == own.path {
+                        return own.settled();
+                    }
+                    let rest = std::mem::take(batch)
+                        .into_iter()
+                        .map(|stacked| stacked.entry);
+                    *batch = stack_all(self.tree, base, rest.collect())?.0;
+                    rejected = true;
                 }
-                let rest = std::mem::take(batch)
-                    .into_iter()
-                    .map(|stacked| stacked.entry);
-                *batch = stack_all(self.tree, base, rest.collect())?.0;
-                rejected = true;
             }
             if !rejected {
                 return Ok(None);
