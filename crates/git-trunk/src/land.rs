@@ -84,13 +84,13 @@ fn stack_all(tree: &Path, base: &str, entries: Vec<Entry>) -> Result<(Vec<Stacke
     Ok((batch, left))
 }
 
-/// Push the verified batch. Returns false when it conflicts with commits that arrived meanwhile.
+/// Push the verified batch. A change that conflicts with commits that arrived meanwhile leaves it. Returns false when the rest needs another verification.
 /// With `recheck`, that quick command replaces another verification, which would never end on a busy branch.
 fn push(
     tree: &Path,
     upstream: &Upstream,
     mut base: String,
-    batch: &mut [Stacked],
+    batch: &mut Vec<Stacked>,
     recheck: Option<&str>,
 ) -> Result<bool> {
     loop {
@@ -99,12 +99,12 @@ fn push(
             let Some(recheck) = recheck else {
                 return Ok(false);
             };
-            reset(tree, &tip)?;
-            for stacked in batch.iter_mut() {
-                if !stack(tree, &stacked.entry.tip, &tip)? {
-                    return Ok(false);
-                }
-                stacked.commit = git(tree, &["rev-parse", "HEAD"])?;
+            let entries = std::mem::take(batch)
+                .into_iter()
+                .map(|stacked| stacked.entry);
+            *batch = stack_all(tree, &tip, entries.collect())?.0;
+            if batch.is_empty() {
+                return Ok(false);
             }
             let passed = Command::new("sh")
                 .args(["-euc", recheck])
