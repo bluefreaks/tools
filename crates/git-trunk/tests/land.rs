@@ -441,3 +441,32 @@ fn a_conflict_that_appears_during_verification_does_not_delay_the_others() {
     assert_eq!(fixture.runs(), 2);
     assert_eq!(fixture.upstream_files(), ["a", "b", "c", "d", "shared"]);
 }
+
+#[test]
+fn a_change_whose_file_the_failure_names_is_tried_first() {
+    let fixture = Fixture::new();
+    let verify = r#"
+        echo run >> "$ROOT/runs"
+        if [ "$(wc -l < "$ROOT/runs")" -eq 1 ]; then
+            while [ "$(ls "$ROOT/repo/.git/git-trunk/origin-main" | wc -l)" -lt 9 ]; do sleep 0.05; done
+        fi
+        if [ -e culprit.txt ]; then echo "error in lib/culprit.txt"; exit 1; fi
+    "#;
+    let names = ["1", "2", "3", "4", "5", "6", "7", "8", "culprit.txt"];
+    let waiting = fixture.path("repo/.git/git-trunk/origin-main");
+    let mut children = Vec::new();
+    for (index, name) in names.into_iter().enumerate() {
+        let change = fixture.change(&format!("change-{index}"), name, name);
+        children.push(fixture.start(&change, verify));
+        while index < 8 && fs::read_dir(&waiting).map_or(0, Iterator::count) <= index {
+            sleep(Duration::from_millis(20));
+        }
+    }
+    for (name, child) in names.into_iter().zip(children) {
+        let status = child.wait_with_output().unwrap().status;
+        let expected = if name == "culprit.txt" { 4 } else { 0 };
+        assert_eq!(status.code(), Some(expected), "{name}");
+    }
+    // The first change, the batch, the failure on its own, one run just before the suspect, then the rest twice.
+    assert_eq!(fixture.runs(), 6);
+}
