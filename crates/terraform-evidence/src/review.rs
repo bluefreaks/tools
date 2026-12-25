@@ -27,6 +27,14 @@ pub struct Options {
     /// Commits whose trailers approve this plan, as BASE..HEAD; empty for none
     #[arg(long, value_name = "RANGE")]
     approval_range: Option<String>,
+    /// Digests that already wait for approval on the shared branch, which a preview does not report
+    #[arg(
+        long,
+        value_name = "DIGESTS",
+        default_value = "",
+        value_delimiter = ' '
+    )]
+    already_held: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -52,6 +60,8 @@ struct Finding {
 pub struct Pending {
     pub addresses: BTreeSet<String>,
     pub blocks_delivery: bool,
+    #[serde(default)]
+    pub digests: BTreeSet<String>,
 }
 
 /// Trailer values in a commit range, one per digest.
@@ -165,6 +175,15 @@ impl Options {
                 finding.address, finding.digest
             );
         }
+        let (waiting, held): (Vec<_>, Vec<_>) = held
+            .into_iter()
+            .partition(|finding| self.already_held.contains(&finding.digest));
+        for finding in &waiting {
+            println!(
+                "::notice::{environment}: already held on the shared branch {} ({})",
+                finding.address, finding.digest
+            );
+        }
         if held.is_empty() {
             return Ok(None);
         }
@@ -193,6 +212,7 @@ impl Options {
         Ok(Some(Pending {
             addresses: changed,
             blocks_delivery: review.blocks_delivery,
+            digests: held.into_iter().map(|finding| finding.digest).collect(),
         }))
     }
 }

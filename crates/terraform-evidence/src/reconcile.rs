@@ -9,7 +9,7 @@ use anyhow::{Context, Result, bail, ensure};
 use clap::{Parser, ValueEnum};
 
 use crate::github::Deployments;
-use crate::review::approvals;
+use crate::review::{Pending, approvals};
 use crate::sources::{Paths, inputs_unchanged, is_ancestor, satisfied, sha, write_pending};
 
 #[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -71,7 +71,7 @@ struct State {
 
 struct Applied {
     sha: String,
-    pending: bool,
+    pending: Option<Pending>,
 }
 
 fn git(arguments: &[&str]) -> Result<String> {
@@ -120,7 +120,7 @@ fn state(args: &Args, environment: &str) -> Result<State> {
     {
         applied = Some(Applied {
             sha: receipt.sha.clone(),
-            pending: receipt.pending()?.is_some(),
+            pending: receipt.pending()?,
         });
     }
     let mut complete = None;
@@ -176,6 +176,13 @@ pub fn run(args: Args) -> Result<()> {
         .map_or_else(String::new, |complete| format!("{complete}..{candidate}"));
     super::plan::append(&args.output, &format!("approval_range={approval_range}"))?;
     if args.mode == Mode::Preview {
+        let held = current_state
+            .applied
+            .and_then(|applied| applied.pending)
+            .map_or_else(String::new, |pending| {
+                pending.digests.into_iter().collect::<Vec<_>>().join(" ")
+            });
+        super::plan::append(&args.output, &format!("already_held={held}"))?;
         return Ok(());
     }
     let tip = main_sha(&args)?;
@@ -215,7 +222,7 @@ pub fn run(args: Args) -> Result<()> {
         )?
     {
         match &current_state.applied {
-            Some(applied) if applied.pending => {
+            Some(applied) if applied.pending.is_some() => {
                 let since = format!("{}..{candidate}", applied.sha);
                 if approvals(&args.approval_trailer, &since)?.is_empty() {
                     return notice("Changes are still held for approval.");

@@ -223,10 +223,12 @@ fn report(args: &Args, id: u64) -> Result<()> {
         let annotations: Vec<Annotation> =
             serde_json::from_str(&super::github::read(&args.api_version, &[&endpoint])?)
                 .context("invalid job annotations")?;
-        for annotation in annotations
-            .iter()
-            .filter(|annotation| annotation.annotation_level == "failure")
-        {
+        // GitHub adds an untitled one for the exit status.
+        let titled = |one: &Annotation| one.title.as_ref().is_some_and(|title| !title.is_empty());
+        let named = annotations.iter().any(titled);
+        for annotation in annotations.iter().filter(|annotation| {
+            annotation.annotation_level == "failure" && titled(annotation) == named
+        }) {
             println!(
                 "  {}{}",
                 annotation
