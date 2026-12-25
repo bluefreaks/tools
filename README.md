@@ -54,7 +54,7 @@ BLUE FREAKS の開発・運用で使うコマンドラインツール集です�
 | プロバイダを共有して Terraform を初期化・検証する | [`terraform-check`](crates/terraform-check/README.md) |
 | Terraform のプランを審査し、状態と適用記録を照合する | [`terraform-evidence`](crates/terraform-evidence/README.md) |
 | 一時ディレクトリを分けてモデルごとに TLC を実行する | [`tlc-run`](crates/tlc-run/README.md) |
-| 共有ブランチで着手すべき項目を選び、検証したコミットをまとめて入れる | [`git-trunk`](crates/git-trunk/README.md) |
+| 共有ブランチで着手すべき項目を選ぶ | [`git-trunk`](crates/git-trunk/README.md) |
 | Git の追跡対象を選んで検証や整形を実行する | [`tracked-file-run`](crates/tracked-file-run/README.md) |
 | Zig で C ソースを WebAssembly に変換する | [`wasm-c-build`](crates/wasm-c-build/README.md) |
 | WebP が静止画か指定フレーム数以上の動画かを検査する | [`webp-frames-check`](crates/webp-frames-check/README.md) |
