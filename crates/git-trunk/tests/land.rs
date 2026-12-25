@@ -261,3 +261,110 @@ fn a_commit_lands_without_its_own_worktree() {
     assert_eq!(fixture.upstream_files(), ["change", "shared"]);
     assert!(repo.join("draft").exists());
 }
+
+/// Runs the checks `one` and `two`, or the requested ones, and names those that fail.
+/// A check fails while the tree holds a file called `bad-CHECK`.
+const CHECKS: &str = r#"
+    failed=
+    for check in ${GIT_TRUNK_CHECKS:-one two}; do
+        echo "$check" >> "$ROOT/checks"
+        if [ -e "bad-$check" ]; then
+            echo "$check is unhappy"
+            echo "$check" >> "$GIT_TRUNK_FAILED"
+            failed=1
+        fi
+    done
+    test -z "$failed"
+"#;
+
+#[test]
+fn authors_learn_which_check_their_change_fails() {
+    let fixture = Fixture::new();
+    let verify = format!("{GATHER}{CHECKS}");
+    let names = ["a", "bad-one", "c", "bad-two"];
+    for (name, child) in names.into_iter().zip(fixture.start_all(names, &verify)) {
+        let output = child.wait_with_output().unwrap();
+        let errors = String::from_utf8(output.stderr).unwrap();
+        if let Some(check) = name.strip_prefix("bad-") {
+            assert_eq!(output.status.code(), Some(4), "{errors}");
+            assert!(
+                errors.contains(&format!("{check} fails with this change")),
+                "{errors}"
+            );
+            assert!(errors.contains(&format!("{check} is unhappy")), "{errors}");
+        } else {
+            assert_eq!(output.status.code(), Some(0), "{errors}");
+        }
+    }
+    assert_eq!(fixture.upstream_files(), ["a", "c", "shared"]);
+}
+
+#[test]
+fn only_failed_checks_run_again_to_find_the_culprit() {
+    let fixture = Fixture::new();
+    let verify = format!("{GATHER}{CHECKS}");
+    for child in fixture.start_all(["a", "b", "bad-one", "d"], &verify) {
+        child.wait_with_output().unwrap();
+    }
+    let checks = fs::read_to_string(fixture.path("checks")).unwrap();
+    // The first change alone, the batch of three, and the two that remain.
+    assert_eq!(checks.lines().filter(|check| *check == "two").count(), 3);
+}
+
+#[test]
+fn a_check_that_fails_without_any_change_blames_nobody() {
+    let fixture = Fixture::new();
+    let verify = format!(
+        "touch \"$ROOT/checks\"; if [ -e \"$ROOT/broken\" ]; then echo one >> \"$GIT_TRUNK_FAILED\"; exit 1; fi; {CHECKS}"
+    );
+    let change = fixture.change("change", "change", "change");
+    fs::write(fixture.path("broken"), "").unwrap();
+    assert_eq!(fixture.land(&change, &verify).status.code(), Some(5));
+    assert_eq!(fixture.upstream_files(), ["shared"]);
+    fs::remove_file(fixture.path("broken")).unwrap();
+    assert!(fixture.land(&change, &verify).status.success());
+}
+
+#[test]
+fn a_check_that_passes_on_its_own_does_not_stop_the_change() {
+    let fixture = Fixture::new();
+    let verify = format!(
+        "if [ -z \"$GIT_TRUNK_CHECKS\" ]; then echo one >> \"$GIT_TRUNK_FAILED\"; exit 1; fi; {CHECKS}"
+    );
+    let change = fixture.change("change", "change", "change");
+    assert!(fixture.land(&change, &verify).status.success());
+    assert_eq!(fixture.upstream_files(), ["change", "shared"]);
+}
+
+#[test]
+fn a_waiting_change_that_conflicts_with_upstream_is_told_while_others_are_verified() {
+    let fixture = Fixture::new();
+    let late = fixture.change("late", "shared", "two\n");
+    let first = fixture.change("first", "shared", "one\n");
+    assert!(fixture.land(&first, "true").status.success());
+    let leader = fixture.change("leader", "leader", "leader");
+    let hold = "echo run >> \"$ROOT/runs\"; while [ ! -e \"$ROOT/go\" ]; do sleep 0.05; done";
+    // The first round holds only the leader; the second one meets the conflict and still runs.
+    let mut one = fixture.start(&leader, hold);
+    while fixture.runs() == 0 {
+        sleep(Duration::from_millis(20));
+    }
+    let other = fixture.change("other", "other", "other");
+    let mut two = fixture.start(&other, "if [ -e leader ]; then echo run >> \"$ROOT/runs\"; while [ ! -e \"$ROOT/go2\" ]; do sleep 0.05; done; fi");
+    let conflicting = fixture.start(&late, "true");
+    while fs::read_dir(fixture.path("repo/.git/git-trunk/origin-main"))
+        .unwrap()
+        .count()
+        < 3
+    {
+        sleep(Duration::from_millis(20));
+    }
+    fs::write(fixture.path("go"), "").unwrap();
+    assert!(one.wait().unwrap().success());
+    assert_eq!(
+        conflicting.wait_with_output().unwrap().status.code(),
+        Some(3)
+    );
+    fs::write(fixture.path("go2"), "").unwrap();
+    assert!(two.wait().unwrap().success());
+}

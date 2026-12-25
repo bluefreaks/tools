@@ -1,75 +1,21 @@
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions, TryLockError};
-use std::io::{ErrorKind, Read, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::thread::sleep;
+use std::time::Duration;
 
-use crate::git::{Upstream, git, git_command, succeeds};
 use anyhow::{Context, Result, bail, ensure};
 
-/// A change stays in the queue only while its process holds the file lock.
-struct Entry {
-    path: PathBuf,
-    tip: String,
-}
+use crate::git::{Upstream, git, git_command, reset, succeeds};
+use crate::queue::{Entry, Outcome, enqueue, remove, waiting};
+use crate::verification::{Verification, describe};
 
-pub enum Outcome {
-    Landed(String),
-    Conflict,
-    Rejected,
-}
-
-fn enqueue(queue: &Path, tip: &str) -> Result<(Entry, File)> {
-    let arrived = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
-    let path = queue.join(format!("{arrived:039}-{}", std::process::id()));
-    // Lock before the entry becomes visible, so nobody takes it for an abandoned one.
-    let hidden = queue.join(format!(".{}", std::process::id()));
-    let mut file = File::create(&hidden)?;
-    file.lock()?;
-    file.write_all(tip.as_bytes())?;
-    fs::rename(&hidden, &path)?;
-    let tip = tip.to_owned();
-    Ok((Entry { path, tip }, file))
-}
-
-/// Waiting changes in arrival order, with this process first. Abandoned entries are removed.
-fn waiting(queue: &Path, own: &Entry) -> Result<Vec<Entry>> {
-    let mut paths = fs::read_dir(queue)?
-        .map(|entry| Ok(entry?.path()))
-        .collect::<Result<Vec<_>>>()?;
-    paths.sort();
-    let mut entries = vec![Entry {
-        path: own.path.clone(),
-        tip: own.tip.clone(),
-    }];
-    for path in paths {
-        let hidden = path
-            .file_name()
-            .is_some_and(|name| name.as_encoded_bytes().starts_with(b"."));
-        if path == own.path || hidden {
-            continue;
-        }
-        let Ok(mut file) = OpenOptions::new().read(true).open(&path) else {
-            continue; // Its process finished since the directory was read.
-        };
-        match file.try_lock() {
-            // Its process may be removing the entry at this moment.
-            Ok(()) => match fs::remove_file(&path) {
-                Err(error) if error.kind() != ErrorKind::NotFound => return Err(error.into()),
-                _ => {}
-            },
-            Err(TryLockError::WouldBlock) => {
-                let mut tip = String::new();
-                file.read_to_string(&mut tip)?;
-                if !tip.starts_with("landed ") {
-                    entries.push(Entry { path, tip });
-                }
-            }
-            Err(TryLockError::Error(error)) => return Err(error.into()),
-        }
-    }
-    Ok(entries)
+/// A waiting change re-created on the tree, with the resulting commit.
+struct Stacked {
+    entry: Entry,
+    commit: String,
 }
 
 fn prepare_tree(repo: &Path, tree: &Path, base: &str) -> Result<()> {
@@ -100,22 +46,6 @@ fn prepare_tree(repo: &Path, tree: &Path, base: &str) -> Result<()> {
     Ok(())
 }
 
-fn reset(tree: &Path, commit: &str) -> Result<()> {
-    if succeeds(
-        tree,
-        &["rev-parse", "--verify", "--quiet", "CHERRY_PICK_HEAD"],
-    )? {
-        git(tree, &["cherry-pick", "--abort"])?;
-    }
-    git(
-        tree,
-        &["checkout", "--quiet", "--force", "--detach", commit],
-    )?;
-    // Ignored files stay: they are the caches that make the next run fast.
-    git(tree, &["clean", "--quiet", "--force", "-d"])?;
-    Ok(())
-}
-
 /// Stack one change on the tree. Restores the tree and returns false on a conflict.
 fn stack(tree: &Path, tip: &str, upstream: &str) -> Result<bool> {
     let before = git(tree, &["rev-parse", "HEAD"])?;
@@ -139,16 +69,19 @@ fn stack(tree: &Path, tip: &str, upstream: &str) -> Result<bool> {
     Ok(false)
 }
 
-fn verified(tree: &Path, verify: &[OsString]) -> Result<bool> {
-    // Standard output is reserved for the landed commit.
-    let status = Command::new(&verify[0])
-        .args(&verify[1..])
-        .current_dir(tree)
-        .stdin(Stdio::null())
-        .stdout(std::io::stderr())
-        .status()
-        .with_context(|| format!("start {}", verify[0].display()))?;
-    Ok(status.success())
+/// Stack the changes that apply together. One that conflicts only with another waiting change stays for a later round.
+fn stack_all(tree: &Path, base: &str, entries: Vec<Entry>) -> Result<(Vec<Stacked>, Vec<Entry>)> {
+    reset(tree, base)?;
+    let (mut batch, mut left) = (Vec::new(), Vec::new());
+    for entry in entries {
+        if stack(tree, &entry.tip, base)? {
+            let commit = git(tree, &["rev-parse", "HEAD"])?;
+            batch.push(Stacked { entry, commit });
+        } else {
+            left.push(entry);
+        }
+    }
+    Ok((batch, left))
 }
 
 /// Push the verified batch. Returns false when it conflicts with commits that arrived meanwhile.
@@ -157,7 +90,7 @@ fn push(
     tree: &Path,
     upstream: &Upstream,
     mut base: String,
-    batch: &mut [(Entry, String)],
+    batch: &mut [Stacked],
     recheck: Option<&str>,
 ) -> Result<bool> {
     loop {
@@ -167,13 +100,21 @@ fn push(
                 return Ok(false);
             };
             reset(tree, &tip)?;
-            for (entry, commit) in batch.iter_mut() {
-                if !stack(tree, &entry.tip, &tip)? {
+            for stacked in batch.iter_mut() {
+                if !stack(tree, &stacked.entry.tip, &tip)? {
                     return Ok(false);
                 }
-                *commit = git(tree, &["rev-parse", "HEAD"])?;
+                stacked.commit = git(tree, &["rev-parse", "HEAD"])?;
             }
-            if !verified(tree, &["sh", "-euc", recheck].map(OsString::from))? {
+            let passed = Command::new("sh")
+                .args(["-euc", recheck])
+                .current_dir(tree)
+                .stdin(Stdio::null())
+                .stdout(std::io::stderr())
+                .status()
+                .context("start the recheck")?
+                .success();
+            if !passed {
                 return Ok(false);
             }
             base = tip;
@@ -198,60 +139,139 @@ fn push(
     }
 }
 
-fn lead(
-    tree: &Path,
-    queue: &Path,
-    own: &Entry,
-    upstream: &Upstream,
-    verify: &[OsString],
-    recheck: Option<&str>,
-) -> Result<Outcome> {
-    let mut limit = usize::MAX;
-    loop {
-        let base = upstream.fetch(tree)?;
-        reset(tree, &base)?;
-        let mut batch: Vec<(Entry, String)> = Vec::new();
-        for entry in waiting(queue, own)? {
-            if batch.len() >= limit {
-                break;
-            }
-            if stack(tree, &entry.tip, &base)? {
-                batch.push((entry, git(tree, &["rev-parse", "HEAD"])?));
-            } else if batch.is_empty() {
-                return Ok(Outcome::Conflict);
-            }
-            // A change that conflicts only with this batch leads its own turn later.
-        }
-        let head = git(tree, &["rev-parse", "HEAD"])?;
-        if head != base {
-            eprintln!("git-trunk: verifying {} change(s) on {base}", batch.len());
-            if !verified(tree, verify)? {
-                if batch.len() == 1 {
-                    return Ok(Outcome::Rejected);
+struct Queue<'a> {
+    path: PathBuf,
+    tree: &'a Path,
+    upstream: &'a Upstream<'a>,
+    verify: &'a [OsString],
+    recheck: Option<&'a str>,
+}
+
+impl Queue<'_> {
+    /// Report progress, and keep it for whoever asks later why changes waited.
+    fn note(&self, message: &str) -> Result<()> {
+        eprintln!("git-trunk: {message}");
+        let mut history = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.path.with_extension("history"))?;
+        writeln!(history, "{} {message}", jiff::Timestamp::now())?;
+        Ok(())
+    }
+
+    /// Land what waits. Each change that fails a check leaves the batch, and the others go on.
+    fn lead(&self, own: &Entry) -> Result<Outcome> {
+        loop {
+            let base = self.upstream.fetch(self.tree)?;
+            let (mut batch, left) = stack_all(self.tree, &base, waiting(&self.path, own)?)?;
+            for entry in &left {
+                reset(self.tree, &base)?;
+                if !stack(self.tree, &entry.tip, &base)? {
+                    entry.settle("conflict")?;
+                    if entry.path == own.path {
+                        return Ok(Outcome::Conflict);
+                    }
                 }
-                limit = batch.len() / 2;
-                continue;
             }
-            ensure!(
-                git(tree, &["rev-parse", "HEAD"])? == head,
-                "the verification command moved HEAD"
-            );
-            let changed = git(tree, &["status", "--porcelain"])?;
-            ensure!(
-                changed.is_empty(),
-                "the verification command changed files:\n{changed}"
-            );
-            if !push(tree, upstream, base, &mut batch, recheck)? {
-                continue;
+            let head = batch.last().map_or(&base, |stacked| &stacked.commit);
+            reset(self.tree, head)?;
+            if *head != base {
+                if let Some(outcome) = self.settle_failures(own, &base, &mut batch)? {
+                    return Ok(outcome);
+                }
+                if !push(self.tree, self.upstream, base, &mut batch, self.recheck)? {
+                    continue;
+                }
+                self.note(&format!("landed {} change(s)", batch.len()))?;
+            }
+            for stacked in &batch {
+                stacked
+                    .entry
+                    .settle(&format!("landed {}", stacked.commit))?;
+            }
+            if let Some(outcome) = own.settled()? {
+                return Ok(outcome);
             }
         }
-        for (entry, commit) in &batch[1..] {
-            // Its process may have stopped meanwhile. The change has landed either way.
-            if let Ok(mut file) = OpenOptions::new().write(true).open(&entry.path) {
-                write!(file, "landed {commit}")?;
+    }
+
+    /// Verify the batch, and reject changes until the rest passes. Returns the outcome when the own change is the culprit.
+    fn settle_failures(
+        &self,
+        own: &Entry,
+        base: &str,
+        batch: &mut Vec<Stacked>,
+    ) -> Result<Option<Outcome>> {
+        let verification = Verification {
+            tree: self.tree,
+            command: self.verify,
+            report: self.path.with_extension("failed"),
+        };
+        let log = self.path.with_extension("log");
+        loop {
+            self.note(&format!("verifying {} change(s) on {base}", batch.len()))?;
+            let mut suspects = verification.failures(&[], None)?;
+            let mut rejected = false;
+            while !suspects.is_empty() {
+                self.note(&format!("failed: {}", describe(&suspects.join(" "))))?;
+                // The same commit again, without the load of the other checks.
+                suspects = verification.failures(&suspects, Some(&log))?;
+                let Some(check) = suspects.first() else { break };
+                let commits: Vec<&str> = batch
+                    .iter()
+                    .map(|stacked| stacked.commit.as_str())
+                    .collect();
+                let Some(index) = verification.culprit(check, base, &commits, &log)? else {
+                    self.note(&format!("{} fails without any change", describe(check)))?;
+                    std::io::copy(&mut File::open(&log)?, &mut std::io::stderr())?;
+                    return Ok(Some(Outcome::Broken(describe(check).to_owned())));
+                };
+                let culprit = batch.remove(index);
+                self.note(&format!(
+                    "rejected {} for {}",
+                    culprit.entry.tip,
+                    describe(check)
+                ))?;
+                self.explain(&culprit, check, base, &batch[..index], &log)?;
+                culprit.entry.settle("rejected")?;
+                if culprit.entry.path == own.path {
+                    return own.settled();
+                }
+                let rest = std::mem::take(batch)
+                    .into_iter()
+                    .map(|stacked| stacked.entry);
+                *batch = stack_all(self.tree, base, rest.collect())?.0;
+                rejected = true;
+            }
+            if !rejected {
+                return Ok(None);
             }
         }
-        return Ok(Outcome::Landed(batch.swap_remove(0).1));
+    }
+
+    fn explain(
+        &self,
+        culprit: &Stacked,
+        check: &str,
+        base: &str,
+        before: &[Stacked],
+        log: &Path,
+    ) -> Result<()> {
+        let mut text = format!("{} fails with this change on {base}", describe(check));
+        if !before.is_empty() {
+            text.push_str(", after these waiting changes that pass it:\n");
+            for stacked in before {
+                text.push_str(&git(
+                    self.tree,
+                    &["log", "-1", "--format=  %h %s", &stacked.entry.tip],
+                )?);
+                text.push('\n');
+            }
+        }
+        text.push('\n');
+        text.push_str(&String::from_utf8_lossy(&fs::read(log)?));
+        fs::write(culprit.entry.log(), text)?;
+        Ok(())
     }
 }
 
@@ -286,22 +306,37 @@ pub fn run(
         repo,
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],
     )?;
-    let queue = Path::new(&common)
+    let path = Path::new(&common)
         .join("git-trunk")
         .join(upstream.name.replace('/', "-"));
-    fs::create_dir_all(&queue)?;
-    let (own, held) = enqueue(&queue, &tip)?;
-    let turn = File::create(queue.with_extension("lock"))?;
-    turn.lock()?;
-
-    let state = fs::read_to_string(&own.path)?;
-    let outcome = if let Some(commit) = state.strip_prefix("landed ") {
-        Ok(Outcome::Landed(commit.to_owned()))
-    } else {
-        prepare_tree(repo, tree, &base)
-            .and_then(|()| lead(tree, &queue, &own, upstream, verify, recheck))
+    fs::create_dir_all(&path)?;
+    let (own, held) = enqueue(&path, &tip)?;
+    let turn = File::create(path.with_extension("lock"))?;
+    let queue = Queue {
+        path,
+        tree,
+        upstream,
+        verify,
+        recheck,
     };
-    fs::remove_file(&own.path)?;
+    let outcome = loop {
+        if let Some(outcome) = own.settled()? {
+            break Ok(outcome);
+        }
+        match turn.try_lock() {
+            // The previous leader may have answered just before it finished.
+            Ok(()) => {
+                break match own.settled()? {
+                    Some(outcome) => Ok(outcome),
+                    None => prepare_tree(repo, tree, &base).and_then(|()| queue.lead(&own)),
+                };
+            }
+            Err(TryLockError::WouldBlock) => sleep(Duration::from_secs(1)),
+            Err(TryLockError::Error(error)) => return Err(error.into()),
+        }
+    };
+    remove(&own.log())?;
+    remove(&own.path)?;
     drop(held);
     outcome
 }
