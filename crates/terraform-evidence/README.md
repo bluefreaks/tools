@@ -33,7 +33,7 @@ terraform output -json | terraform-evidence manifest --fixture examples.json \
 
 `held` のうち、`--approval-range` のコミットが `--approval-trailer` のトレーラーで指紋（`digest`）を挙げたものは承認済みとして扱います。残りがあれば、理由、影響、戻し方、承認に使うトレーラーをログのエラーとサマリーに書きます。`plan` は終了コード 1 を返し、状態をロックせず、保存したプランを消します。`reconcile` は何も適用できない状態で成功し、残った変更を出力 `pending` に書きます。これを `manifest --receipt --pending` に渡すと、適用記録に残せます。`--already-held` に渡した指紋の変更は、ほかの人が待っているものとして通知だけを出し、承認を求めません。`complete` が偽のプランと、審査プログラムの失敗は終了コード 1 です。
 
-`reconcile` は、最後にすべてを適用した記録から対象のコミットまでを `approval_range` に出力します。変更を残した記録は、入力が変わるか、新しいトレーラーが増えるまで、もう一度プランを作りません。`--prerequisite` の環境に承認待ちの変更が残っていれば、そのアドレスを `prerequisite_held` に出力します。`plan --mode reconcile --prerequisite-held` に渡すと、同じアドレスを変えるプランは適用に進まず、先の環境を待ちます。ほかのプランは進みます。
+`reconcile` は、最後にすべてを適用した記録から対象のコミットまでを `approval_range` に出力します。変更を残した記録は、入力が変わるか、新しいトレーラーが増えるまで、もう一度プランを作りません。`--prerequisite` の環境に承認待ちの変更が残っていれば、そのアドレスを `prerequisite_held` に出力します。`plan --mode reconcile --prerequisite-held` に渡すと、同じアドレスを変えるプランは、承認待ちと同じように何も適用せず、`pending` を書いて先の環境を待ちます。適用記録が残るので、その変更に依存しない配備は進みます。先の環境を承認するトレーラーが増えると、もう一度プランを作ります。ほかのプランは進みます。
 
 `--mode preview` は範囲と、共有ブランチですでに承認を待っている変更の指紋 `already_held` だけを出力します。
 

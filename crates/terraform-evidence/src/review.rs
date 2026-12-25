@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use crate::sources::sha;
 
 #[derive(Clone)]
-pub struct Addresses(BTreeSet<String>);
+struct Addresses(BTreeSet<String>);
 
 fn addresses(text: &str) -> Result<Addresses> {
     if text.is_empty() {
@@ -28,7 +28,7 @@ fn addresses(text: &str) -> Result<Addresses> {
 
 impl Addresses {
     /// The addresses that also appear in `changed`.
-    pub fn within(&self, changed: &BTreeSet<String>) -> Vec<String> {
+    fn within(&self, changed: &BTreeSet<String>) -> Vec<String> {
         self.0.intersection(changed).cloned().collect()
     }
 }
@@ -46,14 +46,14 @@ pub struct Options {
     /// Commits whose trailers approve this plan, as BASE..HEAD; empty for none
     #[arg(long, value_name = "RANGE")]
     approval_range: Option<String>,
-    /// Addresses a prerequisite environment still holds; a plan that changes one of them waits
+    /// Addresses a prerequisite environment still holds; a plan that changes one of them is held too
     #[arg(
         long,
         value_name = "ADDRESSES",
         default_value = "",
         value_parser = addresses
     )]
-    pub prerequisite_held: Addresses,
+    prerequisite_held: Addresses,
     /// Digests that already wait for approval on the shared branch, which a preview does not report
     #[arg(
         long,
@@ -211,10 +211,17 @@ impl Options {
                 finding.address, finding.digest
             );
         }
-        if held.is_empty() {
+        let earlier = self.prerequisite_held.within(&changed);
+        for address in &earlier {
+            println!("::notice::{environment} waits: an earlier environment still holds {address}");
+        }
+        if held.is_empty() && earlier.is_empty() {
             return Ok(None);
         }
-        let mut text = format!("### Held for approval ({environment})\n");
+        let mut text = String::new();
+        if !held.is_empty() {
+            text = format!("### Held for approval ({environment})\n");
+        }
         for finding in &held {
             let trailer = self
                 .approval_trailer
