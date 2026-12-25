@@ -257,14 +257,21 @@ fn lead(
 
 pub fn run(
     repo: &Path,
+    commit: Option<&str>,
     upstream: &Upstream,
     tree: &Path,
     verify: &[OsString],
     recheck: Option<&str>,
 ) -> Result<Outcome> {
-    let changed = git(repo, &["status", "--porcelain"])?;
-    ensure!(changed.is_empty(), "commit these changes first:\n{changed}");
-    let tip = git(repo, &["rev-parse", "--verify", "HEAD^{commit}"])?;
+    if commit.is_none() {
+        let changed = git(repo, &["status", "--porcelain"])?;
+        ensure!(changed.is_empty(), "commit these changes first:\n{changed}");
+    }
+    let revision = format!("{}^{{commit}}", commit.unwrap_or("HEAD"));
+    let tip = git(
+        repo,
+        &["rev-parse", "--verify", "--end-of-options", &revision],
+    )?;
     let base = upstream.fetch(repo)?;
     let merges = git(
         repo,

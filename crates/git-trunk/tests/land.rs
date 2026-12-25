@@ -240,3 +240,24 @@ fn uncommitted_changes_are_refused() {
     assert_eq!(fixture.land(&change, "true").status.code(), Some(2));
     assert_eq!(fixture.upstream_files(), ["shared"]);
 }
+
+#[test]
+fn a_commit_lands_without_its_own_worktree() {
+    let fixture = Fixture::new();
+    let change = fixture.change("change", "change", "change");
+    let tip = git(&change, &["rev-parse", "HEAD"]);
+    let repo = fixture.path("repo");
+    git(&repo, &["worktree", "remove", change.to_str().unwrap()]);
+    fs::write(repo.join("draft"), "draft").unwrap();
+    let output = fixture
+        .command(&repo, &["--commit", &tip, "--", "test", "-e", "change"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(fixture.upstream_files(), ["change", "shared"]);
+    assert!(repo.join("draft").exists());
+}
