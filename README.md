@@ -10,17 +10,14 @@ BLUE FREAKS の開発・運用で使うコマンドラインツール集です�
 | App Store Connect のバージョンと提出手順を決める | [`asc-plan`](crates/asc-plan/README.md) |
 | Git の履歴から CI 検証済みの基準コミットを選ぶ | [`ci-baseline`](crates/ci-baseline/README.md) |
 | 変更パスと mise のタスクから CI の実行範囲を選ぶ | [`ci-scope`](crates/ci-scope/README.md) |
-| 二値分類の適合率・再現率と信頼区間を集計する | [`classifier-metrics`](crates/classifier-metrics/README.md) |
 | コード検索用のインデックスを更新する | [`codegraph-refresh`](crates/codegraph-refresh/README.md) |
 | 画面の経路と翻訳から Dart のタイトルとパンくずを生成する | [`dart-localized-routes`](crates/dart-localized-routes/README.md) |
 | SDK とソースに対応する Dart AOT スナップショットを再利用する | [`dart-snapshot-run`](crates/dart-snapshot-run/README.md) |
-| 配備候補を根拠に照らして選ぶ | [`delivery-plan`](crates/delivery-plan/README.md) |
 | 移行と配備の各段階を順番に実行する | [`deployment-cutover`](crates/deployment-cutover/README.md) |
 | 配備時の入力と記録を照合する | [`deployment-evidence`](crates/deployment-evidence/README.md) |
 | デザイントークンを検査して CSS やソースに変換する | [`design-token-compile`](crates/design-token-compile/README.md) |
 | 廃止の予定と、Gradle の依存関係検証を照合する | [`dev-contract-check`](crates/dev-contract-check/README.md) |
 | 多言語文書の公開版を照合し改訂を記録する | [`document-revisions`](crates/document-revisions/README.md) |
-| 2 回の評価の対応と欠落、値の変化を集計する | [`eval-pairs`](crates/eval-pairs/README.md) |
 | イベント定義から Dart と分析基盤用の設定を生成する | [`event-contract-codegen`](crates/event-contract-codegen/README.md) |
 | mise の生成タスクを実行し生成物の差分を調べる | [`generation-check`](crates/generation-check/README.md) |
 | 過去の Git リビジョンでコマンドを実行して結果を記録する | [`git-replay-fixture`](crates/git-replay-fixture/README.md) |
@@ -42,7 +39,6 @@ BLUE FREAKS の開発・運用で使うコマンドラインツール集です�
 | マイグレーション履歴と統合後のデータベースの差を調べる | [`postgres-migration-proof`](crates/postgres-migration-proof/README.md) |
 | 作業ツリーごとにローカル PostgreSQL を準備する | [`postgres-worktree`](crates/postgres-worktree/README.md) |
 | コマンドの実行時間、プロセス分離、ローカルポートを管理する | [`process-guard`](crates/process-guard/README.md) |
-| プロンプトのレビュー用 Markdown を生成する | [`prompt-snapshot`](crates/prompt-snapshot/README.md) |
 | 変更の影響を受ける Dart パッケージのテストを実行する | [`pub-workspace-tests`](crates/pub-workspace-tests/README.md) |
 | 白背景と黒背景の画像から透過 WebP と制御用画像を生成する | [`raster-matte`](crates/raster-matte/README.md) |
 | 復旧計画と復元設定を検証する | [`recovery-check`](crates/recovery-check/README.md) |
@@ -51,8 +47,6 @@ BLUE FREAKS の開発・運用で使うコマンドラインツール集です�
 | GitHub のタグとリリースを照合し必要な場合に作成する | [`release-ref`](crates/release-ref/README.md) |
 | 指定したリビジョンの変更行と由来を調べる | [`release-source`](crates/release-source/README.md) |
 | Git で管理する文書、文言、ファイル、コミットを検査する | [`repo-check`](crates/repo-check/README.md) |
-| 経路の親子関係とパス変数を検証する | [`route-catalog`](crates/route-catalog/README.md) |
-| 並行処理の費用を予約し実績に応じて精算する | [`run-budget`](crates/run-budget/README.md) |
 | Git の変更範囲に応じて Oxlint を実行する | [`scoped-lint`](crates/scoped-lint/README.md) |
 | スクリーンショットの一覧と見本画像を生成する | [`screenshot-gallery`](crates/screenshot-gallery/README.md) |
 | 移行 SQL とトランザクション境界を Squawk で検査する | [`squawk-migration-check`](crates/squawk-migration-check/README.md) |

@@ -3,13 +3,11 @@ use std::fs::{self, File};
 use std::io;
 use std::path::PathBuf;
 use std::process::Command as Process;
-use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
 use clap::Subcommand;
 use serde::Deserialize;
 use tempfile::NamedTempFile;
-use wait_timeout::ChildExt;
 
 #[derive(Subcommand)]
 pub enum Command {
@@ -33,13 +31,6 @@ pub enum Command {
     },
     /// Print the newest simulator test configuration within a products directory.
     LatestTestRun { directory: PathBuf },
-    /// Run an Apple tool with a bounded wait.
-    WithTimeout {
-        #[arg(long)]
-        seconds: u64,
-        #[arg(last = true, required = true, num_args = 1..)]
-        command: Vec<std::ffi::OsString>,
-    },
 }
 
 #[derive(Deserialize)]
@@ -154,7 +145,6 @@ impl Command {
                 latest_runtime,
             ),
             Self::LatestTestRun { directory } => latest_test_run(directory),
-            Self::WithTimeout { seconds, command } => run_bounded(seconds, &command),
         }
     }
 }
@@ -403,26 +393,4 @@ fn latest_test_run(directory: PathBuf) -> Result<()> {
         .with_context(|| format!("Missing .xctestrun bundle under {}", directory.display()))?;
     println!("{}", newest.display());
     Ok(())
-}
-
-fn run_bounded(seconds: u64, command: &[std::ffi::OsString]) -> Result<()> {
-    use std::os::unix::process::ExitStatusExt;
-
-    let mut process = Process::new(&command[0]).args(&command[1..]).spawn()?;
-    if let Some(status) = process.wait_timeout(Duration::from_secs(seconds))? {
-        std::process::exit(
-            status
-                .code()
-                .unwrap_or(128 + status.signal().unwrap_or_default()),
-        );
-    }
-    let _ = Process::new("/bin/kill")
-        .args(["-TERM", &process.id().to_string()])
-        .status();
-    if process.wait_timeout(Duration::from_secs(3))?.is_none() {
-        process.kill()?;
-        process.wait()?;
-    }
-    eprintln!("Timed out after {seconds}s: {command:?}");
-    std::process::exit(124);
 }
