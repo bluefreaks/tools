@@ -406,3 +406,38 @@ fn a_change_withdrawn_during_its_verification_is_not_landed() {
     };
     assert_eq!(fixture.upstream_files(), left);
 }
+
+#[test]
+fn a_conflict_that_appears_during_verification_does_not_delay_the_others() {
+    let fixture = Fixture::new();
+    let other = fixture.change("other", "b", "taken");
+    let verify = format!(
+        "{GATHER} if [ -e b ]; then cd '{}'; git fetch -q origin main; git rebase -q FETCH_HEAD; git push -q origin HEAD:main; fi",
+        other.display()
+    );
+    let names = ["a", "b", "c", "d"];
+    let changes = names.map(|name| fixture.change(name, name, name));
+    let mut children = Vec::new();
+    for change in &changes {
+        children.push(
+            fixture
+                .command(change, &["--recheck", "true", "--", "sh", "-euc", &verify])
+                .spawn()
+                .unwrap(),
+        );
+        while fixture.runs() == 0 {
+            sleep(Duration::from_millis(20));
+        }
+    }
+    for (name, child) in names.into_iter().zip(children) {
+        let status = child.wait_with_output().unwrap().status;
+        assert_eq!(
+            status.code(),
+            Some(if name == "b" { 3 } else { 0 }),
+            "{name}"
+        );
+    }
+    // The first change alone, then the other three once.
+    assert_eq!(fixture.runs(), 2);
+    assert_eq!(fixture.upstream_files(), ["a", "b", "c", "d", "shared"]);
+}
