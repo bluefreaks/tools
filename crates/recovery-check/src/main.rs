@@ -2,13 +2,13 @@ use std::{
     collections::BTreeMap,
     env,
     fs::{File, OpenOptions},
-    io::{self, BufReader, Write},
+    io::{BufReader, Write},
     path::{Path, PathBuf},
 };
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
-use serde::{Deserialize, de::DeserializeOwned};
+use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 mod config;
@@ -104,12 +104,6 @@ fn token(name: &str) -> Result<String> {
     let value = env::var(name).with_context(|| format!("set {name}"))?;
     ensure!(!value.is_empty(), "set {name}");
     Ok(value)
-}
-
-#[derive(Deserialize)]
-struct Templates {
-    before: Value,
-    after: Value,
 }
 
 fn main() -> Result<()> {
