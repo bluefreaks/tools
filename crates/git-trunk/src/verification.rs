@@ -84,9 +84,17 @@ impl Verification<'_> {
             }
             Ok(fails)
         };
+        let suspects = self.suspects(base, commits, log)?;
         let (mut passing, mut failing) = (0, commits.len());
         while failing - passing > 1 {
             let middle = passing.midpoint(failing);
+            // A suspect is confirmed or cleared by the runs just before and just after it.
+            let middle = suspects
+                .iter()
+                .flat_map(|index| [*index, index + 1])
+                .filter(|count| passing < *count && *count < failing)
+                .min_by_key(|count| count.abs_diff(middle))
+                .unwrap_or(middle);
             if fails(commits[middle - 1])? {
                 failing = middle;
             } else {
@@ -97,6 +105,26 @@ impl Verification<'_> {
             return Ok(None);
         }
         Ok(Some(failing - 1))
+    }
+
+    /// The changes that touch a file named in the log. They only decide which runs come first.
+    fn suspects(&self, base: &str, commits: &[&str], log: &Path) -> Result<Vec<usize>> {
+        let log = fs::read(log)?;
+        let log = String::from_utf8_lossy(&log);
+        let mut suspects = Vec::new();
+        let mut before = base;
+        for (index, commit) in commits.iter().enumerate() {
+            let files = git(self.tree, &["diff", "--name-only", "-z", before, commit])?;
+            if files
+                .split_terminator('\0')
+                .filter_map(|file| file.rsplit('/').next())
+                .any(|name| log.contains(name))
+            {
+                suspects.push(index);
+            }
+            before = commit;
+        }
+        Ok(suspects)
     }
 }
 
