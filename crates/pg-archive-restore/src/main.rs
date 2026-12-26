@@ -1,15 +1,22 @@
 use std::{
     env,
     fs::File,
-    io::{BufRead, BufReader, BufWriter, Read, Write},
+    io::{self, BufRead, BufReader, BufWriter, Read, Write},
     path::PathBuf,
     process::{Child, Command, ExitStatus, Stdio},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
+    time::{Duration, Instant},
 };
 
 use anyhow::{Context, Result, bail, ensure};
 use clap::{Parser, Subcommand};
 use percent_encoding::percent_decode_str;
 use regex::Regex;
+use rustix::process::{Pid, Signal, kill_process};
 use tempfile::NamedTempFile;
 use url::Url;
 
@@ -41,6 +48,9 @@ enum Operation {
         before_sql: String,
         #[arg(long, allow_hyphen_values = true)]
         after_sql: String,
+        /// Abort pg_restore and psql when stdin closes or fails to read.
+        #[arg(long)]
+        abort_on_stdin_eof: bool,
     },
 }
 
@@ -48,6 +58,115 @@ fn pg_restore() -> Command {
     let mut command = Command::new("pg_restore");
     command.stdin(Stdio::null()).env_remove("PGDATABASE");
     command
+}
+
+const PSQL_TERM_GRACE: Duration = Duration::from_secs(2);
+
+enum ChildState {
+    Running(Child),
+    Exited(ExitStatus),
+}
+
+struct ManagedChild(Mutex<ChildState>);
+
+impl ManagedChild {
+    fn new(child: Child) -> Self {
+        Self(Mutex::new(ChildState::Running(child)))
+    }
+
+    fn try_wait(&self) -> io::Result<Option<ExitStatus>> {
+        let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        match &mut *state {
+            ChildState::Running(child) => match child.try_wait()? {
+                Some(status) => {
+                    *state = ChildState::Exited(status);
+                    Ok(Some(status))
+                }
+                None => Ok(None),
+            },
+            ChildState::Exited(status) => Ok(Some(*status)),
+        }
+    }
+
+    fn wait_for(&self, duration: Duration) -> io::Result<Option<ExitStatus>> {
+        let start = Instant::now();
+        loop {
+            if let Some(status) = self.try_wait()? {
+                return Ok(Some(status));
+            }
+            let Some(remaining) = duration.checked_sub(start.elapsed()) else {
+                return Ok(None);
+            };
+            thread::sleep(remaining.min(Duration::from_millis(10)));
+        }
+    }
+
+    fn wait(&self) -> io::Result<ExitStatus> {
+        loop {
+            if let Some(status) = self.try_wait()? {
+                return Ok(status);
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    // Check exit status and send the signal under the same lock so the child PID is never
+    // signaled after wait/try_wait has reaped it.
+    fn signal(&self, signal: Signal) -> io::Result<()> {
+        let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let ChildState::Running(child) = &mut *state {
+            if let Some(status) = child.try_wait()? {
+                *state = ChildState::Exited(status);
+                return Ok(());
+            }
+            if let Err(error) = kill_process(Pid::from_child(child), signal)
+                && error != rustix::io::Errno::SRCH
+            {
+                return Err(error.into());
+            }
+        }
+        Ok(())
+    }
+}
+
+fn ensure_not_aborted(aborted: &AtomicBool) -> Result<()> {
+    ensure!(
+        !aborted.load(Ordering::SeqCst),
+        "atomic restore aborted because stdin closed"
+    );
+    Ok(())
+}
+
+fn abort_children(restore: &ManagedChild, psql: &ManagedChild, grace: Duration) {
+    let _ = restore.signal(Signal::KILL);
+    let _ = psql.signal(Signal::TERM);
+    if psql.wait_for(grace).ok().flatten().is_none() {
+        let _ = psql.signal(Signal::KILL);
+    }
+}
+
+fn spawn_stdin_watcher(
+    restore: Arc<ManagedChild>,
+    psql: Arc<ManagedChild>,
+    aborted: Arc<AtomicBool>,
+) -> io::Result<()> {
+    thread::Builder::new()
+        .name("stdin-watcher".to_owned())
+        .spawn(move || {
+            let mut stdin = io::stdin().lock();
+            let mut buffer = [0u8; 256];
+            loop {
+                match stdin.read(&mut buffer) {
+                    Ok(0) => break,
+                    Ok(_) => continue,
+                    Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(_) => break,
+                }
+            }
+            aborted.store(true, Ordering::SeqCst);
+            abort_children(&restore, &psql, PSQL_TERM_GRACE);
+        })
+        .map(|_| ())
 }
 
 fn stop(child: &mut Child) {
@@ -202,11 +321,17 @@ fn restrict_key() -> Result<String> {
 
 /// Forwards a pg_restore script, sending everything except table data in psql pipelines, so
 /// that a distant server costs a round trip per batch instead of one per statement.
-fn replay(mut script: impl BufRead, output: &mut impl Write, key: &str) -> Result<()> {
+fn replay(
+    mut script: impl BufRead,
+    output: &mut impl Write,
+    key: &str,
+    aborted: &AtomicBool,
+) -> Result<()> {
     let mut line = Vec::new();
     let mut after_comment_marker = false;
     let mut pipelined = None;
     while next_line(&mut script, &mut line)? {
+        ensure_not_aborted(aborted)?;
         if after_comment_marker {
             let schema_entry = line.starts_with(b"-- Name: ");
             let batch_ends = line.starts_with(b"-- Data for Name: ")
@@ -230,7 +355,7 @@ fn replay(mut script: impl BufRead, output: &mut impl Write, key: &str) -> Resul
             }
         }
         if line.starts_with(b"COPY ") && line.ends_with(b" FROM stdin;\n") {
-            forward_table_data(&mut script, output, &mut line)?;
+            forward_table_data(&mut script, output, &mut line, aborted)?;
             after_comment_marker = false;
             continue;
         }
@@ -245,23 +370,27 @@ fn forward_table_data(
     script: &mut impl BufRead,
     output: &mut impl Write,
     line: &mut Vec<u8>,
+    aborted: &AtomicBool,
 ) -> Result<()> {
     let copy = line.clone();
     ensure!(
         next_line(script, line)?,
         "pg_restore ended inside table data"
     );
+    ensure_not_aborted(aborted)?;
     if line == b"\\.\n" {
         return Ok(());
     }
     output.write_all(&copy)?;
     while line != b"\\.\n" {
+        ensure_not_aborted(aborted)?;
         output.write_all(line)?;
         ensure!(
             next_line(script, line)?,
             "pg_restore ended inside table data"
         );
     }
+    ensure_not_aborted(aborted)?;
     output.write_all(line)?;
     Ok(())
 }
@@ -274,7 +403,13 @@ fn next_line(script: &mut impl BufRead, line: &mut Vec<u8>) -> Result<bool> {
         > 0)
 }
 
-fn restore(archive: PathBuf, list: PathBuf, before: &str, after: &str) -> Result<()> {
+fn restore(
+    archive: PathBuf,
+    list: PathBuf,
+    before: &str,
+    after: &str,
+    abort_on_stdin_eof: bool,
+) -> Result<()> {
     let database = env::var("PGDATABASE").context("PGDATABASE must specify the target URL")?;
     let connection = connection(&database)?;
     let archive = archive.canonicalize().context("open PostgreSQL archive")?;
@@ -324,28 +459,55 @@ fn restore(archive: PathBuf, list: PathBuf, before: &str, after: &str) -> Result
             return Err(error).context("start psql");
         }
     };
+    let restore_stdout = restore.stdout.take();
+    let psql_stdin = psql.stdin.take();
+    let restore = Arc::new(ManagedChild::new(restore));
+    let psql = Arc::new(ManagedChild::new(psql));
+    let aborted = Arc::new(AtomicBool::new(false));
+    if abort_on_stdin_eof
+        && let Err(error) = spawn_stdin_watcher(
+            Arc::clone(&restore),
+            Arc::clone(&psql),
+            Arc::clone(&aborted),
+        )
+    {
+        abort_children(&restore, &psql, PSQL_TERM_GRACE);
+        let _ = restore.wait();
+        let _ = psql.wait();
+        return Err(error).context("start stdin watcher");
+    }
 
     let write = (|| -> Result<ExitStatus> {
-        let mut input = BufWriter::new(psql.stdin.take().context("open psql input")?);
-        let dump = BufReader::new(restore.stdout.take().context("open pg_restore output")?);
+        let mut input = BufWriter::new(psql_stdin.context("open psql input")?);
+        let dump = BufReader::new(restore_stdout.context("open pg_restore output")?);
+        ensure_not_aborted(&aborted)?;
         writeln!(input, "BEGIN;\n{before}").context("send pre-restore SQL")?;
-        replay(dump, &mut input, &key).context("stream pg_restore output to psql")?;
+        replay(dump, &mut input, &key, &aborted).context("stream pg_restore output to psql")?;
+        ensure_not_aborted(&aborted)?;
         let status = restore.wait().context("observe pg_restore status")?;
+        ensure_not_aborted(&aborted)?;
         // When the producer fails or is interrupted the stream ends without a COMMIT.
         if status.success() {
             writeln!(input, "\n{after}\nCOMMIT;").context("send post-restore SQL")?;
         }
         input.flush().context("send SQL to psql")?;
+        ensure_not_aborted(&aborted)?;
         Ok(status)
     })();
     if write.is_err() {
-        stop(&mut restore);
+        let _ = restore.signal(Signal::KILL);
+        let _ = restore.wait();
     }
     let psql_status = psql.wait().context("observe psql status")?;
     print_diagnostics(restore_log, &connection.secrets)?;
     print_diagnostics(psql_log, &connection.secrets)?;
     match write {
         Ok(restore_status) if restore_status.success() && psql_status.success() => Ok(()),
+        Ok(restore_status) if aborted.load(Ordering::SeqCst) => {
+            bail!(
+                "atomic restore aborted because stdin closed (pg_restore: {restore_status}, psql: {psql_status})"
+            )
+        }
         Ok(restore_status) => {
             bail!("atomic restore failed (pg_restore: {restore_status}, psql: {psql_status})")
         }
@@ -367,17 +529,20 @@ fn main() -> Result<()> {
             list,
             before_sql,
             after_sql,
-        } => restore(archive, list, &before_sql, &after_sql),
+            abort_on_stdin_eof,
+        } => restore(archive, list, &before_sql, &after_sql, abort_on_stdin_eof),
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::AtomicBool;
+
     use super::{BATCH_ENTRIES, diagnostic_prefix, replay};
 
     fn replayed(script: &str) -> String {
         let mut output = Vec::new();
-        replay(script.as_bytes(), &mut output, "k").unwrap();
+        replay(script.as_bytes(), &mut output, "k", &AtomicBool::new(false)).unwrap();
         String::from_utf8(output).unwrap()
     }
 
@@ -411,7 +576,15 @@ mod tests {
     #[test]
     fn truncated_table_data_is_refused() {
         let script = "COPY app.t (a) FROM stdin;\nrow\n";
-        assert!(replay(script.as_bytes(), &mut Vec::new(), "k").is_err());
+        assert!(
+            replay(
+                script.as_bytes(),
+                &mut Vec::new(),
+                "k",
+                &AtomicBool::new(false)
+            )
+            .is_err()
+        );
     }
 
     #[test]
