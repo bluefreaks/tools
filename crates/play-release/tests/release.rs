@@ -9,11 +9,14 @@ use std::{
 };
 
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 const HOLD_REFUSED: &str = "Changes are sent for review automatically. The query parameter changesNotSentForReview must not be set.";
 const REVIEW_REFUSED: &str = "Changes cannot be sent for review automatically. Please set the query parameter changesNotSentForReview to true. Once committed, the changes in this edit can be sent for review from the Google Play Console UI.";
 
 struct Track {
+    listing_refused: bool,
+    bundles: Vec<Value>,
     live: Vec<Value>,
     edit: Vec<Value>,
     rejected: bool,
@@ -39,6 +42,7 @@ impl Track {
     }
 
     fn commit(&mut self, query: &str) -> Result<(), &'static str> {
+        assert!(query.contains("changesInReviewBehavior=ERROR_IF_IN_REVIEW"));
         match (self.rejected, query.contains("changesNotSentForReview=")) {
             (false, true) => Err(HOLD_REFUSED),
             (true, false) => Err(REVIEW_REFUSED),
@@ -53,6 +57,9 @@ impl Track {
         let (path, query) = target.split_once('?').unwrap_or((target, ""));
         let resource = path.rsplit_once("/applications/example%2Eapp").unwrap().1;
         match (method, resource) {
+            ("GET", "/tracks/production/releases") if self.listing_refused => {
+                Err("Listing releases quota exceeded.")
+            }
             ("GET", "/tracks/production/releases") => {
                 let served = self.live.iter().filter(|r| r["status"] != "draft");
                 Ok(json!({ "releases": served.map(|r| json!({
@@ -66,9 +73,13 @@ impl Track {
                 Ok(json!({ "id": "7" }))
             }
             ("DELETE", "/edits/7") => Ok(json!({})),
-            ("GET", "/edits/7/bundles") => Ok(json!({ "bundles": [
-                { "versionCode": 41 }, { "versionCode": 42 }, { "versionCode": 43 }
-            ] })),
+            ("GET", "/edits/7/bundles") => Ok(json!({ "bundles": self.bundles })),
+            ("POST", "/edits/7/bundles") => {
+                let bundle =
+                    json!({ "versionCode": 44, "sha256": hex::encode(Sha256::digest(body)) });
+                self.bundles.push(bundle.clone());
+                Ok(bundle)
+            }
             ("GET", "/edits/7/tracks/production") => {
                 Ok(json!({ "track": "production", "releases": self.edit }))
             }
@@ -157,6 +168,10 @@ impl Play {
             })
             .collect();
         let track = Arc::new(Mutex::new(Track {
+            listing_refused: false,
+            bundles: [41, 42, 43]
+                .map(|code| json!({ "versionCode": code }))
+                .into(),
             live,
             edit: Vec::new(),
             rejected: false,
@@ -305,4 +320,58 @@ fn a_staged_rollout_can_be_halted_resumed_raised_and_completed() {
     play.accepts("42", "release", &[]);
     assert_eq!(play.live(), [release(42, "completed", None)]);
     play.refuses("42", "halt", &[]);
+}
+
+#[test]
+fn a_release_needs_no_release_listing() {
+    let play = Play::new(&[("41", "completed", None)]);
+    play.track.lock().unwrap().listing_refused = true;
+
+    let bundle = play.notes.with_extension("aab");
+    fs::write(&bundle, "bundle").unwrap();
+    let publish = |digest: &str| {
+        Command::new(env!("CARGO_BIN_EXE_play-release"))
+            .env("GOOGLE_PLAY_ACCESS_TOKEN", "token")
+            .args(["--api-origin", &play.origin, "publish"])
+            .args(["--package-name", "example.app", "--track", "production"])
+            .args(["--version-code", "44", "--release-name", "1.0 (44)"])
+            .args(["--locale", "ja-JP", "--release-notes-file"])
+            .arg(&play.notes)
+            .args(["--sha256", digest, "--bundle"])
+            .arg(&bundle)
+            .output()
+            .unwrap()
+    };
+    let digest = hex::encode(Sha256::digest("bundle"));
+    for outcome in ["published", "adopted"] {
+        let output = publish(&digest);
+        assert!(output.status.success(), "{output:?}");
+        let receipt: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(receipt["tracks"][0]["outcome"], outcome);
+        assert_eq!(play.live(), [release(44, "completed", None)]);
+    }
+    fs::write(&bundle, "another bundle").unwrap();
+    let other = publish(&hex::encode(Sha256::digest("another bundle")));
+    assert_eq!(other.status.code(), Some(1));
+
+    play.accepts("42", "submit", &["--dry-run"]);
+    play.accepts("42", "submit", &["--rollout-fraction", "0.1"]);
+    play.accepts("42", "halt", &[]);
+    play.accepts("42", "submit", &["--rollout-fraction", "0.5"]);
+    play.accepts("42", "release", &[]);
+    play.accepts("43", "stage", &[]);
+}
+
+#[test]
+fn a_repeated_submission_reports_the_review_state() {
+    let play = Play::new(&[("41", "completed", None)]);
+    let repeated = play.accepts("41", "submit", &[]);
+    assert_eq!(repeated["outcome"], "already-submitted");
+    assert_eq!(
+        repeated["releaseLifecycleState"],
+        "RELEASE_LIFECYCLE_STATE_PUBLISHED"
+    );
+    play.track.lock().unwrap().listing_refused = true;
+    let message = play.refuses("41", "submit", &[]);
+    assert!(message.contains("quota"), "{message}");
 }

@@ -6,14 +6,16 @@ Google Play の既存の edit API を使って AAB を登録し、指定トラ�
 play-release publish --package-name example.app --version-code 42 \
   --release-name '1.2.0 (42)' --locale ja-JP --release-notes-file notes.txt \
   --bundle signed.aab --sha256 "$EXPECTED_DIGEST" \
-  --track internal --track beta --protected-track production
+  --track internal --track beta
 
 play-release promote --package-name example.app --version-code 42 \
   --release-name '1.2.0 (42)' --locale ja-JP --release-notes-file notes.txt \
   --track production --mode submit --rollout-fraction 0.1 --dry-run
 ```
 
-- `publish` は指定の SHA-256 のみを採用する。全トラックが採用済みの場合は edit を適用せずに閉じる。保護対象のトラックが審査中の場合はテストトラックの変更を適用しない。
+- `publish` は指定の SHA-256 のみを採用する。全トラックが採用済みの場合は edit を適用せずに閉じる。
+- Google Play で審査中の変更がある間、変更は適用されずに失敗する。`--dry-run` は edit を適用しないため、審査中かどうかを確かめない。
+- リリース一覧の API には、アプリ全体で共有される非公開の小さな上限がある。採用済みの版を `submit` で再実行した時だけ、審査の状態を読むために1回使う。
 - `promote` は `--mode` で操作を選ぶ。`--dry-run` でも版の照合に一時的な edit が必要になる。edit は適用しない。
   - `stage` は下書きを登録する。配信中の版と進行中の段階的配信は変えない。
   - `submit` は審査に提出する。`--rollout-fraction` が 1 未満の場合は段階的配信になる。同じ版で再実行すると割合を変更し、停止した配信を再開する。完了済みの版がないトラックでは 1 未満の割合を拒否する。
