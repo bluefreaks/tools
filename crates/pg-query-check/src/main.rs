@@ -1,11 +1,15 @@
 mod catalog;
 mod check;
 mod nullability;
+mod predicate;
+mod proof;
+mod states;
 
 use std::{
     collections::BTreeMap,
     env, io,
     num::NonZeroUsize,
+    sync::atomic::{AtomicUsize, Ordering},
     time::{Duration, Instant},
 };
 
@@ -112,22 +116,10 @@ async fn main() -> Result<()> {
         let results = join_all(queries.iter().map(|query| client.prepare(&query.sql))).await;
         report.describe_ms += describe_start.elapsed().as_millis();
         let analyze_start = Instant::now();
+        let mut described = Vec::with_capacity(queries.len());
         for (query, result) in queries.iter().zip(results) {
             match result {
-                Ok(statement) => match parse_statement(&query.sql) {
-                    Ok(parsed) => report.diagnostics.extend(verify(
-                        query,
-                        statement.columns(),
-                        &analyzer.analyze(&parsed, statement.columns()),
-                        &catalog,
-                        &input.type_rules,
-                        args.camel_case,
-                        &mut report.referenced_enums,
-                    )),
-                    Err(error) => report
-                        .diagnostics
-                        .push(query.diagnostic("PG_PARSE_ERROR", error.to_string())),
-                },
+                Ok(statement) => described.push((query, statement)),
                 Err(error) => {
                     let Some(error) = error.as_db_error() else {
                         return Err(error).context("describe PostgreSQL statement");
@@ -139,8 +131,53 @@ async fn main() -> Result<()> {
                 }
             }
         }
+        let threads = std::thread::available_parallelism().map_or(1, NonZeroUsize::get);
+        let next = AtomicUsize::new(0);
+        let found = std::thread::scope(|scope| {
+            let workers: Vec<_> = (0..threads)
+                .map(|_| {
+                    scope.spawn(|| {
+                        let mut found = Vec::new();
+                        let mut enums = BTreeMap::new();
+                        while let Some((query, statement)) =
+                            described.get(next.fetch_add(1, Ordering::Relaxed))
+                        {
+                            match parse_statement(&query.sql) {
+                                Ok(parsed) => found.extend(verify(
+                                    query,
+                                    statement.columns(),
+                                    &analyzer.analyze(&parsed, statement.columns()),
+                                    &catalog,
+                                    &input.type_rules,
+                                    args.camel_case,
+                                    &mut enums,
+                                )),
+                                Err(error) => {
+                                    found.push(
+                                        query.diagnostic("PG_PARSE_ERROR", error.to_string()),
+                                    );
+                                }
+                            }
+                        }
+                        (found, enums)
+                    })
+                })
+                .collect();
+            workers
+                .into_iter()
+                .map(|worker| worker.join().expect("an analysis thread panicked"))
+                .collect::<Vec<_>>()
+        });
+        for (diagnostics, enums) in found {
+            report.diagnostics.extend(diagnostics);
+            report.referenced_enums.extend(enums);
+        }
         report.analyze_ms += analyze_start.elapsed().as_millis();
     }
+
+    report
+        .diagnostics
+        .sort_by(|left, right| (left.file, left.line).cmp(&(right.file, right.line)));
 
     drop(client);
     connection.await.context("join PostgreSQL connection")??;
