@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -40,8 +40,6 @@ enum Command {
         sha256: String,
         #[arg(long, required = true)]
         track: Vec<String>,
-        #[arg(long)]
-        protected_track: String,
     },
     /// Stage, submit, halt or complete rollout for an already uploaded bundle.
     Promote {
@@ -156,17 +154,14 @@ fn new_release(
     }
 }
 
-fn poll<T>(
-    timeout: Duration,
-    delay: Duration,
-    mut read: impl FnMut(bool) -> Result<Option<T>>,
-) -> Result<Option<T>> {
+fn poll(timeout: Duration, delay: Duration, mut done: impl FnMut() -> bool) -> bool {
     let end = Instant::now() + timeout;
     loop {
-        let expired = Instant::now() >= end;
-        let data = read(expired)?;
-        if expired || data.is_some() {
-            return Ok(data);
+        if done() {
+            return true;
+        }
+        if Instant::now() >= end {
+            return false;
         }
         thread::sleep(delay);
     }
@@ -192,45 +187,29 @@ fn verify_digest(
     Ok(())
 }
 
-fn delivery(
-    play: &Play,
-    track: &str,
-    release: &ReleaseArgs,
-    outcome: &str,
-    mut observed: Option<Summary>,
-) -> Result<Value> {
-    poll(play.delivery_poll, play.poll_delay, |expired| {
-        let current = match observed.take() {
-            Some(current) => Some(current),
-            None => summary_for(play, track, &release.version_code)?,
-        };
-        let Some(current) = current else {
-            return Ok(None);
-        };
-        if !expired && current.lifecycle_is("NOT_SENT_FOR_REVIEW") {
-            return Ok(None);
-        }
-        ensure!(
-            current.release_name.as_deref() == Some(&release.release_name),
-            "Play {track} name mismatch"
-        );
-        ensure!(
-            ["IN_REVIEW", "APPROVED_NOT_PUBLISHED", "PUBLISHED"]
-                .iter()
-                .any(|state| current.lifecycle_is(state)),
-            "Play {track} undeliverable: {}",
-            current
-                .release_lifecycle_state
-                .as_deref()
-                .unwrap_or("missing")
-        );
-        Ok(Some(json!({
-            "outcome": outcome,
-            "releaseLifecycleState": current.release_lifecycle_state,
-            "track": track
-        })))
-    })?
-    .with_context(|| format!("Play {track} missing committed release"))
+fn is_served(play: &Play, id: &str, track: &str, release: &ReleaseArgs) -> Result<bool> {
+    let releases = play.track(id, track)?.releases.unwrap_or_default();
+    let Some(found) = releases
+        .iter()
+        .find(|item| item.contains(&release.version_code) && item.status_is("completed"))
+    else {
+        return Ok(false);
+    };
+    ensure!(
+        found.name.as_deref() == Some(&release.release_name),
+        "Play {track} name mismatch"
+    );
+    Ok(true)
+}
+
+/// Reads the live state after a commit whose answer was lost. A new edit starts as a copy of it.
+fn is_committed(play: &Play, tracks: &[&String], release: &ReleaseArgs) -> Result<bool> {
+    let id = play.create_edit()?;
+    let served = tracks.iter().try_fold(true, |all, track| {
+        Ok(all && is_served(play, &id, track, release)?)
+    });
+    play.remove_edit(&id);
+    served
 }
 
 fn publish(
@@ -239,88 +218,55 @@ fn publish(
     bytes: &[u8],
     digest: &str,
     tracks: &[String],
-    protected_track: &str,
     notes: Value,
 ) -> Result<Value> {
     let version = &release.version_code;
-    let mut receipts = Vec::with_capacity(tracks.len());
-    for track in tracks {
-        receipts.push(
-            summary_for(play, track, version)?
-                .map(|summary| delivery(play, track, release, "adopted", Some(summary)))
-                .transpose()?,
-        );
-    }
-    let pending: Vec<_> = tracks
-        .iter()
-        .zip(&receipts)
-        .filter_map(|(track, receipt)| receipt.is_none().then_some(track))
-        .collect();
-    if !pending.is_empty()
-        && let Some(in_review) = play
-            .summaries(protected_track)?
-            .into_iter()
-            .find(|summary| summary.lifecycle_is("IN_REVIEW"))
-    {
-        bail!(
-            "Play {protected_track} track has release in review ({}); wait for review completion before committing testing tracks",
-            in_review.release_name.as_deref().unwrap_or("unknown")
-        );
-    }
-
     let id = play.create_edit()?;
-    if pending.is_empty() {
-        let result = play.retry(|| play.bundle(&id, version)).and_then(|bundle| {
-            let bundle =
-                bundle.with_context(|| format!("adopted versionCode {version} missing"))?;
-            verify_digest(bundle.sha256.as_deref(), digest, "adopted", version)
-        });
-        play.remove_edit(&id);
-        result?;
-    } else {
-        let result = (|| {
-            play.retry(|| {
-                if let Some(existing) = play.bundle(&id, version)? {
-                    return verify_digest(existing.sha256.as_deref(), digest, "reused", version);
-                }
-                let upload = play.upload(&id, bytes)?;
-                ensure!(
-                    upload
-                        .version_code
-                        .is_some_and(|code| code.to_string() == *version),
-                    "versionCode mismatch"
-                );
-                verify_digest(upload.sha256.as_deref(), digest, "uploaded", version)
-            })?;
-            let prepared = new_release(release, "completed", Some(notes), None);
-            for track in &pending {
-                let updated = play.update_track(&id, track, std::slice::from_ref(&prepared))?;
-                require_updated(updated, track, release, "completed")?;
+    let result = (|| -> Result<Vec<&String>> {
+        let mut pending = Vec::new();
+        for track in tracks {
+            if !is_served(play, &id, track, release)? {
+                pending.push(track);
             }
-            play.commit(&id, false, || {
-                poll(play.commit_poll, play.poll_delay, |_| {
-                    let committed = pending.iter().all(|track| {
-                        summary_for(play, track, version).is_ok_and(|summary| {
-                            summary.is_some_and(|summary| {
-                                summary.release_name.as_deref() == Some(&release.release_name)
-                            })
-                        })
-                    });
-                    Ok(committed.then_some(()))
-                })
-                .is_ok_and(|state| state.is_some())
-            })
-        })();
-        if let Err(error) = result {
+        }
+        play.retry(|| {
+            if let Some(existing) = play.bundle(&id, version)? {
+                return verify_digest(existing.sha256.as_deref(), digest, "existing", version);
+            }
+            ensure!(!pending.is_empty(), "adopted versionCode {version} missing");
+            let upload = play.upload(&id, bytes)?;
+            ensure!(
+                upload
+                    .version_code
+                    .is_some_and(|code| code.to_string() == *version),
+                "versionCode mismatch"
+            );
+            verify_digest(upload.sha256.as_deref(), digest, "uploaded", version)
+        })?;
+        if pending.is_empty() {
             play.remove_edit(&id);
-            return Err(error);
+            return Ok(pending);
         }
-        for (track, receipt) in tracks.iter().zip(&mut receipts) {
-            if receipt.is_none() {
-                *receipt = Some(delivery(play, track, release, "published", None)?);
-            }
+        let prepared = new_release(release, "completed", Some(notes), None);
+        for track in &pending {
+            let updated = play.update_track(&id, track, std::slice::from_ref(&prepared))?;
+            require_updated(updated, track, release, "completed")?;
         }
-    }
+        play.commit(&id, false, || {
+            poll(play.commit_poll, play.poll_delay, || {
+                is_committed(play, &pending, release).unwrap_or(false)
+            })
+        })?;
+        Ok(pending)
+    })();
+    let pending = result.inspect_err(|_| play.remove_edit(&id))?;
+    let receipts: Vec<_> = tracks
+        .iter()
+        .map(|track| {
+            let published = pending.contains(&track);
+            json!({ "outcome": if published { "published" } else { "adopted" }, "track": track })
+        })
+        .collect();
     Ok(json!({ "bundleSha256": digest, "tracks": receipts }))
 }
 
@@ -362,17 +308,6 @@ impl Promotion<'_> {
     fn run(self) -> Result<Value> {
         let play = self.play;
         let ver = &self.release.version_code;
-        let summaries = play.summaries(self.track)?;
-        if let Some(other) = summaries
-            .iter()
-            .find(|s| s.lifecycle_is("IN_REVIEW") && !s.contains(ver))
-        {
-            bail!(
-                "Another {} release ({}) is currently IN_REVIEW",
-                self.track,
-                other.release_name.as_deref().unwrap_or("unknown")
-            );
-        }
         let id = play.create_edit()?;
         let result = (|| {
             ensure!(
@@ -381,9 +316,8 @@ impl Promotion<'_> {
             );
             let track = play.track(&id, self.track)?;
             let mut releases = track.releases.unwrap_or_default();
-            let matching = summaries.iter().find(|s| s.contains(ver));
             match self.mode {
-                Mode::Stage | Mode::Submit => self.stage_or_submit(&id, &mut releases, matching),
+                Mode::Stage | Mode::Submit => self.stage_or_submit(&id, &mut releases),
                 Mode::Halt => self.end_rollout(&id, &mut releases, "halted"),
                 Mode::Release => self.end_rollout(&id, &mut releases, "completed"),
             }
@@ -459,12 +393,7 @@ impl Promotion<'_> {
         Ok(receipt)
     }
 
-    fn stage_or_submit(
-        &self,
-        id: &str,
-        releases: &mut Vec<Release>,
-        matching: Option<&Summary>,
-    ) -> Result<Value> {
+    fn stage_or_submit(&self, id: &str, releases: &mut Vec<Release>) -> Result<Value> {
         let desired = if self.mode == Mode::Stage {
             "draft"
         } else if self.fraction < 1.0 {
@@ -480,8 +409,8 @@ impl Promotion<'_> {
         });
         if self.mode == Mode::Submit
             && exists
-            && let Some(existing) =
-                matching.filter(|s| s.lifecycle_is("IN_REVIEW") || s.lifecycle_is("PUBLISHED"))
+            && let Some(existing) = summary_for(self.play, self.track, &self.release.version_code)?
+                .filter(|s| s.lifecycle_is("IN_REVIEW") || s.lifecycle_is("PUBLISHED"))
         {
             self.play.remove_edit(id);
             let mut receipt = self.receipt("already-submitted");
@@ -539,17 +468,14 @@ fn run(cli: Cli) -> Result<Value> {
             bundle,
             sha256,
             track,
-            protected_track,
         } => {
             let notes = note(&release, true)?.context("missing release notes")?;
             ensure!(
-                !protected_track.is_empty()
-                    && track.iter().enumerate().all(|(i, value)| {
-                        !value.is_empty()
-                            && value != &protected_track
-                            && !track[..i].contains(value)
-                    }),
-                "publication tracks must be distinct, nonempty and exclude the protected track"
+                track
+                    .iter()
+                    .enumerate()
+                    .all(|(i, value)| { !value.is_empty() && !track[..i].contains(value) }),
+                "publication tracks must be distinct and nonempty"
             );
             let bytes = fs::read(&bundle).with_context(|| format!("read {}", bundle.display()))?;
             let digest = hex::encode(Sha256::digest(&bytes));
@@ -560,15 +486,7 @@ fn run(cli: Cli) -> Result<Value> {
                 &release.version_code,
             )?;
             let play = Play::new(cli.api_origin, &release.package_name, &cli.token_env)?;
-            publish(
-                &play,
-                &release,
-                &bytes,
-                &digest,
-                &track,
-                &protected_track,
-                notes,
-            )
+            publish(&play, &release, &bytes, &digest, &track, notes)
         }
         Command::Promote {
             release,

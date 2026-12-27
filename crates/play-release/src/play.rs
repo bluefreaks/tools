@@ -72,7 +72,6 @@ pub struct Artifact {
 #[serde(rename_all = "camelCase")]
 pub struct Summary {
     pub release_lifecycle_state: Option<String>,
-    pub release_name: Option<String>,
     active_artifacts: Option<Vec<Artifact>>,
 }
 
@@ -143,7 +142,6 @@ pub struct Play {
     token: String,
     retry_delay: Duration,
     pub poll_delay: Duration,
-    pub delivery_poll: Duration,
     pub commit_poll: Duration,
 }
 
@@ -180,7 +178,6 @@ impl Play {
             token,
             retry_delay: Duration::from_secs(2),
             poll_delay: Duration::from_secs(10),
-            delivery_poll: Duration::from_secs(300),
             commit_poll: Duration::from_secs(60),
         })
     }
