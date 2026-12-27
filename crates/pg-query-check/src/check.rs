@@ -9,6 +9,7 @@ use tokio_postgres::{
 use crate::{
     catalog::{Catalog, CheckEnum},
     nullability::{Analysis, column_key},
+    states::{self, Selected},
 };
 
 #[derive(Deserialize)]
@@ -18,7 +19,8 @@ pub struct Query {
     pub line: usize,
     pub sql: String,
     pub kind: QueryKind,
-    pub row_fields: Option<BTreeMap<String, Field>>,
+    /// One entry per member of the row type.
+    pub row_variants: Option<Vec<BTreeMap<String, Field>>>,
     pub enum_specs: BTreeMap<String, EnumSpec>,
 }
 
@@ -31,14 +33,14 @@ pub enum QueryKind {
     Exec,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Field {
-    allows_null: bool,
+    pub allows_null: bool,
     array_element: Option<Box<Field>>,
-    closed_string_literals: Option<Vec<String>>,
+    closed_literals: Option<Vec<String>>,
     display: String,
-    kind: String,
+    pub kind: String,
 }
 
 #[derive(Deserialize)]
@@ -62,6 +64,45 @@ pub struct Diagnostic<'a> {
     pub file: &'a str,
     pub line: usize,
     pub message: String,
+}
+
+impl Field {
+    pub fn is_null(&self) -> bool {
+        self.kind == "null"
+    }
+
+    pub fn literals(&self) -> Option<&[String]> {
+        self.closed_literals.as_deref()
+    }
+
+    /// What a reader sees who has not told the variants apart.
+    fn merge(&mut self, other: &Self) {
+        if other.is_null() {
+            self.allows_null = true;
+            return;
+        }
+        if self.is_null() {
+            *self = Self {
+                allows_null: true,
+                ..other.clone()
+            };
+            return;
+        }
+        self.allows_null |= other.allows_null;
+        self.closed_literals = match (self.closed_literals.take(), &other.closed_literals) {
+            (Some(mut values), Some(more)) => {
+                values.extend(more.iter().cloned());
+                values.sort_unstable();
+                values.dedup();
+                Some(values)
+            }
+            _ => None,
+        };
+        if self.kind != other.kind {
+            self.kind = "mixed".to_owned();
+            self.display = format!("{} | {}", self.display, other.display);
+        }
+    }
 }
 
 impl Query {
@@ -93,12 +134,20 @@ pub fn verify<'a>(
     if matches!(query.kind, QueryKind::Exec) {
         return Vec::new();
     }
-    let Some(fields) = &query.row_fields else {
+    let Some(variants) = &query.row_variants else {
         return vec![query.diagnostic("MISSING_ROW_TYPE_ARG", "Expected an explicit row type")];
     };
+    let mut fields: BTreeMap<&str, Field> = BTreeMap::new();
+    for (property, field) in variants.iter().flatten() {
+        fields
+            .entry(property)
+            .and_modify(|merged| merged.merge(field))
+            .or_insert_with(|| field.clone());
+    }
 
     let mut diagnostics = Vec::new();
     let mut seen = HashSet::new();
+    let mut selected = Vec::new();
     for (index, column) in columns.iter().enumerate() {
         let name = column.name();
         let property = if camel_case {
@@ -113,7 +162,7 @@ pub fn verify<'a>(
             ));
             continue;
         }
-        let Some(shape) = fields.get(&property) else {
+        let Some(shape) = fields.get(property.as_str()) else {
             diagnostics.push(query.diagnostic(
                 "EXCESS_SQL_COLUMN",
                 format!("SQL selects \"{name}\" (\"{property}\") which is missing from Row type"),
@@ -121,9 +170,14 @@ pub fn verify<'a>(
             continue;
         };
         let output = analysis.columns.get(index);
-        if output.is_some_and(|value| value.nullable) && !shape.allows_null {
-            diagnostics.push(query.diagnostic("NULLABILITY_MISMATCH",
-                format!("Column \"{name}\" (\"{property}\") can be NULL in PostgreSQL, but Row type does not allow null")));
+        if let Some(output) = output {
+            selected.push(Selected {
+                property: property.clone(),
+                output,
+            });
+        }
+        if shape.is_null() {
+            continue;
         }
         if let Some((code, reason)) = type_issue(column.type_(), shape, types) {
             diagnostics.push(query.diagnostic(
@@ -140,7 +194,9 @@ pub fn verify<'a>(
         } else {
             shape
         };
-        if let Some(literals) = &shape.closed_string_literals {
+        if shape.kind == "string"
+            && let Some(literals) = &shape.closed_literals
+        {
             let table_check = column_key(column).and_then(|key| catalog.check_enums.get(&key));
             let literal_value = output.and_then(|value| value.literal.as_deref());
             let spec = query.enum_specs.get(&property);
@@ -157,11 +213,19 @@ pub fn verify<'a>(
             }
         }
     }
-    for property in fields.keys().filter(|key| !seen.contains(*key)) {
+    for property in fields.keys().filter(|key| !seen.contains(**key)) {
         diagnostics.push(query.diagnostic(
             "MISSING_SQL_COLUMN",
             format!("Row type declares \"{property}\" which is not returned by SQL"),
         ));
+    }
+    if diagnostics.is_empty() {
+        let issues = states::issues(variants, &selected, &analysis.model);
+        diagnostics.extend(
+            issues
+                .into_iter()
+                .map(|(code, message)| query.diagnostic(code, message)),
+        );
     }
     diagnostics
 }
