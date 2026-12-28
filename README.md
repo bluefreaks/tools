@@ -19,9 +19,8 @@ BLUE FREAKS の開発・運用で使うコマンドラインツール集です�
 | 廃止の予定と、Gradle の依存関係検証を照合する | [`dev-contract-check`](crates/dev-contract-check/README.md) |
 | 多言語文書の公開版を照合し改訂を記録する | [`document-revisions`](crates/document-revisions/README.md) |
 | イベント定義から Dart と分析基盤用の設定を生成する | [`event-contract-codegen`](crates/event-contract-codegen/README.md) |
-| mise の生成タスクを実行し生成物の差分を調べる | [`generation-check`](crates/generation-check/README.md) |
 | 過去の Git リビジョンでコマンドを実行して結果を記録する | [`git-replay-fixture`](crates/git-replay-fixture/README.md) |
-| 差分に応じて検証を実行し、検証したリビジョンを記録する | [`git-task-run`](crates/git-task-run/README.md) |
+| 検証したリビジョンを記録する | [`git-task-run`](crates/git-task-run/README.md) |
 | 依存キャッシュを共有して作業ツリーごとに Gradle を実行する | [`gradle-cache-test`](crates/gradle-cache-test/README.md) |
 | JavaScript の依存関係、評価順、ソースマップを調べる | [`js-bundle-inspect`](crates/js-bundle-inspect/README.md) |
 | ログやテスト結果から機密値を除いて記録する | [`log-evidence`](crates/log-evidence/README.md) |
@@ -47,15 +46,11 @@ BLUE FREAKS の開発・運用で使うコマンドラインツール集です�
 | GitHub のタグとリリースを照合し必要な場合に作成する | [`release-ref`](crates/release-ref/README.md) |
 | 指定したリビジョンの変更行と由来を調べる | [`release-source`](crates/release-source/README.md) |
 | Git で管理する文書、文言、ファイル、コミットを検査する | [`repo-check`](crates/repo-check/README.md) |
-| Git の変更範囲に応じて Oxlint を実行する | [`scoped-lint`](crates/scoped-lint/README.md) |
-| スクリーンショットの一覧と見本画像を生成する | [`screenshot-gallery`](crates/screenshot-gallery/README.md) |
 | 移行 SQL とトランザクション境界を Squawk で検査する | [`squawk-migration-check`](crates/squawk-migration-check/README.md) |
 | SVG の曲線を Dart のソースに変換する | [`svg-path-pack`](crates/svg-path-pack/README.md) |
 | プロバイダを共有して Terraform を初期化・検証する | [`terraform-check`](crates/terraform-check/README.md) |
 | Terraform のプランを審査し、状態と適用記録を照合する | [`terraform-evidence`](crates/terraform-evidence/README.md) |
 | 一時ディレクトリを分けてモデルごとに TLC を実行する | [`tlc-run`](crates/tlc-run/README.md) |
-| 共有ブランチで着手すべき項目を選ぶ | [`git-trunk`](crates/git-trunk/README.md) |
-| Git の追跡対象を選んで検証や整形を実行する | [`tracked-file-run`](crates/tracked-file-run/README.md) |
 | Zig で C ソースを WebAssembly に変換する | [`wasm-c-build`](crates/wasm-c-build/README.md) |
 | WebP が静止画か指定フレーム数以上の動画かを検査する | [`webp-frames-check`](crates/webp-frames-check/README.md) |
 | Xcode のビルド設定と成果物を検証する | [`xcode-build-tools`](crates/xcode-build-tools/README.md) |
