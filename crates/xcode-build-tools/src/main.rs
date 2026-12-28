@@ -2,6 +2,7 @@ use std::fs;
 use std::io::{self, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
+use std::process::ExitCode;
 
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
@@ -13,6 +14,7 @@ mod bundle;
 mod signing;
 mod simulator;
 mod sqlite;
+mod with_simulator;
 
 #[derive(Parser)]
 #[command(about = "Validate and prepare local Xcode build inputs")]
@@ -46,11 +48,13 @@ enum Command {
     VerifyFirebaseArchive(archive::VerifyFirebaseArchive),
     #[command(flatten)]
     Simulator(simulator::Command),
+    /// Run a command with a new booted iPhone simulator and delete the simulator afterwards.
+    WithSimulator(with_simulator::WithSimulator),
     #[command(flatten)]
     Sqlite(sqlite::Command),
 }
 
-fn main() -> Result<()> {
+fn main() -> Result<ExitCode> {
     match Cli::parse().command {
         Command::DeploymentTarget {
             input,
@@ -122,7 +126,8 @@ fn main() -> Result<()> {
         Command::VerifyFirebaseArchive(options) => options.run()?,
         Command::Simulator(command) => command.run()?,
         Command::Sqlite(command) => command.run()?,
+        Command::WithSimulator(options) => return options.run(),
     }
     io::stdout().flush()?;
-    Ok(())
+    Ok(ExitCode::SUCCESS)
 }

@@ -1,16 +1,11 @@
 use std::ffi::OsString;
 use std::io;
-use std::net::{Ipv4Addr, SocketAddrV4};
-use std::os::fd::{BorrowedFd, RawFd};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
-use std::path::PathBuf;
 use std::process::{Child, Command, ExitCode, ExitStatus};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
-use rustix::fs::{FlockOperation, flock};
-use rustix::net::{AddressFamily, SocketType, bind, socket};
 use rustix::process::{Pid, Signal, kill_process_group, setsid};
 
 #[derive(Parser)]
@@ -34,15 +29,6 @@ enum Action {
         #[arg(last = true, required = true)]
         command: Vec<OsString>,
     },
-    /// Acquire a lock on an inherited file descriptor and probe loopback ports.
-    Lease {
-        #[arg(value_parser = clap::value_parser!(i32).range(3..))]
-        fd: RawFd,
-        #[arg(required = true, num_args = 1.., value_parser = clap::value_parser!(u16).range(1..))]
-        ports: Vec<u16>,
-    },
-    /// Print the number of seconds elapsed since a path's modification time.
-    Age { path: PathBuf },
 }
 
 fn command(args: &[OsString]) -> Command {
@@ -88,40 +74,14 @@ fn run_bounded(args: &[OsString], seconds: u32) -> Result<ExitCode> {
     Ok(ExitCode::from(124))
 }
 
-fn lease(fd: RawFd, ports: Vec<u16>) -> Result<()> {
-    // This single-threaded subcommand checks the inherited descriptor before borrowing it.
-    if unsafe { libc::fcntl(fd, libc::F_GETFD) } == -1 {
-        return Err(io::Error::last_os_error()).context("open inherited lease descriptor");
-    }
-    let file = unsafe { BorrowedFd::borrow_raw(fd) };
-    flock(file, FlockOperation::NonBlockingLockExclusive).context("acquire lease")?;
-    let result = ports
-        .into_iter()
-        .map(|port| {
-            let socket = socket(AddressFamily::INET, SocketType::STREAM, None)?;
-            bind(&socket, &SocketAddrV4::new(Ipv4Addr::LOCALHOST, port))?;
-            Ok(socket)
-        })
-        .collect::<rustix::io::Result<Vec<_>>>();
-    if let Err(error) = result {
-        flock(file, FlockOperation::Unlock)
-            .context("release lease after unsuccessful port probe")?;
-        return Err(error).context("bind loopback port");
-    }
-    Ok(())
-}
-
 fn run() -> Result<ExitCode> {
     match Cli::parse().action {
-        Action::Run { seconds, command } => return run_bounded(&command, seconds),
+        Action::Run { seconds, command } => run_bounded(&command, seconds),
         Action::Session { command: args } => {
             setsid().context("create command session")?;
-            return Err(command(&args).exec()).context("execute command in new session");
+            Err(command(&args).exec()).context("execute command in new session")
         }
-        Action::Lease { fd, ports } => lease(fd, ports)?,
-        Action::Age { path } => println!("{}", path.metadata()?.modified()?.elapsed()?.as_secs()),
     }
-    Ok(ExitCode::SUCCESS)
 }
 
 fn main() -> ExitCode {

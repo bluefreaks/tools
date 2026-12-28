@@ -2951,7 +2951,6 @@ version = "0.0.0"
 dependencies = [
  "anyhow",
  "clap",
- "libc",
  "rustix 1.1.6",
 ]
 
@@ -4676,9 +4675,11 @@ dependencies = [
  "hex",
  "plist",
  "regex",
+ "rustix 1.1.6",
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "signal-hook",
  "tempfile",
  "uuid",
  "wait-timeout",

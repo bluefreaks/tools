@@ -7,5 +7,4 @@ publish.workspace = true
 [dependencies]
 anyhow.workspace = true
 clap.workspace = true
-libc = "0.2"
-rustix = { version = "1", features = ["fs", "net", "process"] }
+rustix = { version = "1", features = ["process"] }
