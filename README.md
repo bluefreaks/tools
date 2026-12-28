@@ -19,6 +19,7 @@ BLUE FREAKS の開発・運用で使うコマンドラインツール集です�
 | 廃止の予定と、Gradle の依存関係検証を照合する | [`dev-contract-check`](crates/dev-contract-check/README.md) |
 | 多言語文書の公開版を照合し改訂を記録する | [`document-revisions`](crates/document-revisions/README.md) |
 | イベント定義から Dart と分析基盤用の設定を生成する | [`event-contract-codegen`](crates/event-contract-codegen/README.md) |
+| Cloud Storage のアーカイブを照合しながら保存し読み出す | [`gcs-archive`](crates/gcs-archive/README.md) |
 | 過去の Git リビジョンでコマンドを実行して結果を記録する | [`git-replay-fixture`](crates/git-replay-fixture/README.md) |
 | 検証したリビジョンを記録する | [`git-task-run`](crates/git-task-run/README.md) |
 | 依存キャッシュを共有して作業ツリーごとに Gradle を実行する | [`gradle-cache-test`](crates/gradle-cache-test/README.md) |
