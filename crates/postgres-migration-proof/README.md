@@ -13,7 +13,7 @@ postgres-migration-proof --runtime ./fixture-runtime --template fixture_template
   --through 40 --output ./proof
 ```
 
-- `seeded` は全チェックポイントを累積再生し、既定では末尾 5 件から個別に再生します。`--window` で件数、`--full` で全件、`--concurrency` で並列数を指定できます。`--plpgsql-only` はルーチン検査のみ実行します。各シード断片の先頭は `-- seed-after: NNNN` です。同じ番号の断片は記載順に適用します。
+- `seeded` は全チェックポイントを累積再生し、既定では末尾 5 件から個別に再生します。`--window` で件数を指定できます。各シード断片の先頭は `-- seed-after: NNNN` です。同じ番号の断片は記載順に適用します。
 - `compact` は元の履歴を再生し、スキーマ、データ、シーケンス値、拡張機能を比較します。`--through` と `--output` は新しいベースラインと比較資料を出力します。`--verify NNNN_baseline.sql` は既存のベースラインを検証します。記録された二分以内の再生時間内に限り、生成された UUID v7 と時刻を正規化します。
 - 圧縮には Git、tar、diff、Squawk と PostgreSQL 18 以降のクライアントが必要です。`--docker-context` は指定リビジョンの Dockerfile からループバック専用の一時コンテナを起動します。`--native` は呼び出し元が用意した UTC の PostgreSQL を使用します。ループバックの `PGHOST` と `PGPORT` を明示し、ランタイムに同じ接続先を設定してください。
 - 終了値は成功が 0、証明の不一致・入力・処理エラーが 1、引数の誤りが 2 です。SIGINT と SIGTERM の終了値はそれぞれ 130 と 143 です。失敗したコンパクションの差分は、生成時に指定した出力ディレクトリへ記録します。

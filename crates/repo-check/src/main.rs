@@ -1,4 +1,3 @@
-mod docs;
 mod git;
 mod hygiene;
 mod secrets;
@@ -20,8 +19,6 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Check {
-    /// Verify Markdown headings, table shape, and content limits.
-    Docs(docs::Args),
     /// Verify paths, file sizes, modes, JSON, and text policies.
     Hygiene(hygiene::Args),
     /// Run Gitleaks over the selected Git range, index, or working tree.
@@ -52,7 +49,6 @@ fn report(errors: Vec<String>, success: &str) -> bool {
 
 fn run(check: Check) -> Result<bool> {
     match check {
-        Check::Docs(args) => docs::run(args),
         Check::Hygiene(args) => hygiene::run(args),
         Check::Secrets(args) => secrets::run(args),
         Check::Terms(args) => terms::run(args),

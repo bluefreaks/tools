@@ -1,11 +1,10 @@
 # repo-check
 
-Git リポジトリのファイル、文言、文書およびコミットを検査する。
+Git リポジトリのファイル、文言およびコミットを検査する。
 
 ```sh
 repo-check hygiene --config file-policy.toml --working-tree
 repo-check terms --config copy-policy.toml --from-ref main --to-ref HEAD
-repo-check docs --config doc-policy.toml --overview PURPOSE.md --glossary TERMS.md
 repo-check trailers --config commit-policy.toml --commit-file .git/COMMIT_EDITMSG
 repo-check secrets --config secret-paths.toml --gitleaks-config gitleaks.toml --working-tree
 ```
@@ -20,7 +19,7 @@ Git を呼ぶ検査は作業ツリーのルートで実行する。パスを個�
 設定は呼び出し側で管理する。`hygiene` はサイズ上限、正規表現による
 パス・行の規則を読み込む。`terms` はグロブによる適用先、文言の抽出形式、
 正規表現による文言・キーの規則を読み込む。
-`docs` は見出し、表、書記素の上限を検査する。`trailers` はキー別の書式、禁止行と条件付き必須
+`trailers` はキー別の書式、禁止行と条件付き必須
 キーを検査する。`secrets` のパス規則は Git pathspec として渡す。
 ファイル名は UTF-8 を使用する。
 

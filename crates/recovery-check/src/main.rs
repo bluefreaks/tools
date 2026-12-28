@@ -17,7 +17,6 @@ mod notification;
 mod parity;
 mod pin;
 mod plan;
-mod restore;
 
 #[derive(Parser)]
 #[command(about = "Validate recovery infrastructure and image rollouts")]
@@ -67,8 +66,6 @@ enum Command {
         #[arg(long)]
         summary: Option<PathBuf>,
     },
-    /// Verify a PostgreSQL archive round-trip on a development container.
-    Restore(restore::Restore),
     /// Pin an image digest in a labeled HCL block and desired-state JSON.
     PinImage {
         #[arg(long)]
@@ -193,7 +190,6 @@ fn main() -> Result<()> {
             }
             notification::status(drift, breached)
         }
-        Command::Restore(parameters) => parameters.check(),
         Command::PinImage {
             digest,
             hcl,

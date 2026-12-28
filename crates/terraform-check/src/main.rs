@@ -44,9 +44,6 @@ struct Args {
     /// Optional JSON declaration of isolated root boundaries
     #[arg(long)]
     boundaries: Option<PathBuf>,
-    /// Require Terraform test files under these roots
-    #[arg(long)]
-    require_tests: Vec<PathBuf>,
     /// Terraform root directories to check
     #[arg(required = true, num_args = 1..)]
     roots: Vec<PathBuf>,
@@ -283,11 +280,6 @@ fn check(root: &Path, needs_tests: bool, cache: &Cache) -> Result<()> {
 }
 
 fn check_all(args: Args) -> Result<()> {
-    let required: Vec<_> = args
-        .require_tests
-        .iter()
-        .map(fs::canonicalize)
-        .collect::<io::Result<_>>()?;
     let mut roots = Vec::with_capacity(args.roots.len());
     for root in args.roots {
         let root = fs::canonicalize(&root)
@@ -298,19 +290,7 @@ fn check_all(args: Args) -> Result<()> {
             root.display()
         );
         let tests = has_tests(&root)?;
-        ensure!(
-            !required.contains(&root) || tests,
-            "missing Terraform tests under {}",
-            root.display()
-        );
         roots.push((root, tests));
-    }
-    for root in &required {
-        ensure!(
-            roots.iter().any(|(path, _)| path == root),
-            "required test root {} was not selected",
-            root.display()
-        );
     }
 
     if let Some(file) = args.boundaries {

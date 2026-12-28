@@ -43,8 +43,6 @@ enum Operation {
         #[arg(long, allow_hyphen_values = true)]
         boundary: i64,
     },
-    /// Match two uniquely proven observations of the same inventory.
-    MatchObservations,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -116,62 +114,6 @@ fn latest_status(mut statuses: Vec<Status>, started: i64, boundary: i64) -> Opti
     (latest.accepted && distinct && confirm(latest.time, started, boundary)).then_some(latest.time)
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct Observation {
-    id: u64,
-    observed: i64,
-    recorded: i64,
-    confirmed: i64,
-    inventory: Value,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct Window {
-    available: i64,
-    cutoff: i64,
-    observations: Vec<Observation>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ObservationPair {
-    before: Window,
-    after: Window,
-}
-
-fn unique_observation(window: Window) -> Result<Option<Observation>> {
-    let mut seen = HashSet::new();
-    let mut found = None;
-    let mut ambiguous = false;
-    for row in window.observations {
-        ensure!(
-            row.id > 0 && seen.insert(row.id),
-            "Invalid or repeated observation ID"
-        );
-        if row.observed >= window.available
-            && row.observed.div_euclid(1_000) <= row.recorded.div_euclid(1_000)
-            && confirm(row.confirmed, row.recorded, window.cutoff)
-            && row.observed < window.cutoff
-        {
-            ambiguous |= found.replace(row).is_some();
-        }
-    }
-    Ok(if ambiguous { None } else { found })
-}
-
-fn match_observations(pair: ObservationPair) -> Result<Value> {
-    let before = unique_observation(pair.before)?;
-    let after = unique_observation(pair.after)?;
-    if let (Some(before), Some(after)) = (before, after)
-        && before.inventory == after.inventory
-    {
-        return Ok(json!([before.id, after.id]));
-    }
-    Ok(json!(null))
-}
-
 fn snapshot(manifest: BTreeMap<String, String>, max_bytes: usize) -> Result<Value> {
     let body = serde_json::to_string(&manifest)?;
     ensure!(body.len() <= max_bytes, "Manifest too large");
@@ -200,7 +142,6 @@ fn main() -> Result<()> {
         Operation::Confirm { started, boundary } => {
             json!(decode::<Option<i64>>(&input)?.filter(|t| confirm(*t, started, boundary)))
         }
-        Operation::MatchObservations => match_observations(decode(&input)?)?,
     };
     serde_json::to_writer(io::stdout().lock(), &output)?;
     println!();

@@ -3,7 +3,7 @@
 指定した Terraform ルートを共有プロバイダーミラーで初期化し、検証とテストを実行します。
 
 ```sh
-terraform-check --mirror "$PWD/cache" --jobs 2 --require-tests ./example ./example ./sandbox
+terraform-check --mirror "$PWD/cache" --jobs 2 ./example ./sandbox
 ```
 
 Terraform が PATH に必要です。対象ルートにはプロバイダーを固定した `.terraform.lock.hcl` が必要です。初期化はバックエンドを無効にし、ミラーと作業ディレクトリを分離します。テストは各ルートの `tests/*.tftest.hcl` を検出して実行します。認証情報なしで実行するには、テストを plan 専用にし、プロバイダーをモックしてください。

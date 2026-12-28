@@ -22,14 +22,8 @@ pub struct Seeded {
     routine_setup: PathBuf,
     #[arg(long)]
     routine_query: PathBuf,
-    #[arg(long)]
-    plpgsql_only: bool,
-    #[arg(long)]
-    full: bool,
-    #[arg(long, default_value = "5", allow_hyphen_values = true)]
-    window: String,
-    #[arg(long, allow_hyphen_values = true)]
-    concurrency: Option<String>,
+    #[arg(long, default_value_t = 5)]
+    window: usize,
     #[arg(long)]
     ci: bool,
 }
@@ -85,12 +79,6 @@ fn checkpoints(source: &str) -> Result<Vec<Checkpoint<'_>>> {
     Ok(checkpoints)
 }
 
-fn configured_integer(raw: &str) -> Option<usize> {
-    let number: f64 = raw.trim().parse().ok()?;
-    (number >= 0.0 && number <= usize::MAX as f64 && number.fract() == 0.0)
-        .then_some(number as usize)
-}
-
 fn verify_catalog(expected: &[String], actual: &[String], label: &str) -> Result<()> {
     let before: BTreeSet<_> = expected.iter().collect();
     let after: BTreeSet<_> = actual.iter().collect();
@@ -141,14 +129,9 @@ struct CatalogRow {
 
 impl Seeded {
     pub fn run(&self, args: &RuntimeArgs) -> Result<()> {
-        let seed = if self.plpgsql_only {
-            None
-        } else {
-            let content = fs::read_to_string(&self.seed_file)
-                .with_context(|| format!("Reading {}", self.seed_file.display()))?;
-            Some(content)
-        };
-        let checkpoints = seed.as_deref().map(checkpoints).transpose()?;
+        let seed = fs::read_to_string(&self.seed_file)
+            .with_context(|| format!("Reading {}", self.seed_file.display()))?;
+        let checkpoints = checkpoints(&seed)?;
         ensure!(
             !self.database_prefix.is_empty()
                 && self.database_prefix.len() <= 20
@@ -163,11 +146,7 @@ impl Seeded {
             .tempdir()?;
         let runtime = Runtime::start(args, None)?;
         let deadline = Instant::now() + Duration::from_secs(55 * 60);
-        let fresh_deadline = if self.plpgsql_only {
-            deadline
-        } else {
-            Instant::now() + Duration::from_secs(3 * 60)
-        };
+        let fresh_deadline = Instant::now() + Duration::from_secs(3 * 60);
         let prefix = format!(
             "{}_{}",
             self.database_prefix,
@@ -206,25 +185,10 @@ impl Seeded {
             println!("plpgsql_check: no errors or warnings in PL/pgSQL functions");
             runtime.call_before("drop", json!({"database": fresh}), fresh_deadline)
         };
-        let Some(checkpoints) = checkpoints else {
-            routines()?;
-            return runtime.finish();
-        };
         let history: Vec<Migration> = runtime.call("expand", Value::Null)?;
         let parallelism = thread::available_parallelism().map_or(1, |value| value.get());
-        let default = if self.ci { 4 } else { parallelism.clamp(2, 6) };
-        let workers = self
-            .concurrency
-            .as_deref()
-            .and_then(configured_integer)
-            .filter(|v| *v > 0)
-            .unwrap_or(default)
-            .min(parallelism);
-        let window = if self.full {
-            checkpoints.len()
-        } else {
-            configured_integer(&self.window).unwrap_or(5)
-        };
+        let workers = (if self.ci { 4 } else { parallelism.clamp(2, 6) }).min(parallelism);
+        let window = self.window;
         let base = database("base");
         clone_database(&runtime, &base, &args.template, deadline)?;
         let history = &history;

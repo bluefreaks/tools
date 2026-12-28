@@ -33,7 +33,7 @@ struct RuntimeArgs {
 
 #[derive(Subcommand)]
 enum Proof {
-    Compact(compact::Compact),
+    Compact(Box<compact::Compact>),
     Seeded(seeded::Seeded),
 }
 

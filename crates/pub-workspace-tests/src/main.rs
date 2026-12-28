@@ -45,9 +45,6 @@ struct Args {
     /// Flutter working directory, relative to the workspace.
     #[arg(long, default_value = ".")]
     flutter_from: PathBuf,
-    /// Restrict execution to these workspace-relative test directories.
-    #[arg(long, requires = "execute")]
-    test_path: Vec<PathBuf>,
     /// A dependency with a native hook that cannot share a Dart invocation.
     #[arg(long)]
     serial_dependency: Vec<String>,
@@ -245,10 +242,6 @@ fn run_selected(args: &Args, selected: &[(Bucket, PathBuf)]) -> Result<i32> {
         .to_string();
     match args.runner {
         Runner::Dart => {
-            ensure!(
-                args.test_path.is_empty(),
-                "--test-path requires the Flutter runner"
-            );
             let regular: Vec<_> = selected
                 .iter()
                 .filter(|(bucket, _)| *bucket == Bucket::Dart)
@@ -281,30 +274,13 @@ fn run_selected(args: &Args, selected: &[(Bucket, PathBuf)]) -> Result<i32> {
             Ok(0)
         }
         Runner::Flutter => {
-            let pkg_tests: Vec<_> = selected.iter().map(|(_, dir)| dir.join("test")).collect();
             let from = relative_path(&args.flutter_from)?;
-            let paths = if args.test_path.is_empty() {
-                pkg_tests
-            } else {
-                let mut paths = Vec::new();
-                for path in &args.test_path {
-                    let path = relative_path(path)?;
-                    if pkg_tests.iter().any(|pkg| path.starts_with(pkg)) {
-                        ensure!(
-                            args.workspace.join(&path).is_dir(),
-                            "missing test directory: {}",
-                            path.display()
-                        );
-                        paths.push(path);
-                    }
-                }
-                paths
-            };
-            if paths.is_empty() {
+            if selected.is_empty() {
                 return Ok(0);
             }
-            let tests = paths
-                .into_iter()
+            let tests = selected
+                .iter()
+                .map(|(_, dir)| dir.join("test"))
                 .map(|path| match path.strip_prefix(&from) {
                     Ok(relative) => relative.to_owned(),
                     Err(_) => {

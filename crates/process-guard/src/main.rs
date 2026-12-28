@@ -5,36 +5,16 @@ use std::process::{Child, Command, ExitCode, ExitStatus};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use clap::{Parser, Subcommand};
+use clap::Parser;
 use rustix::process::{Pid, Signal, kill_process_group, setsid};
 
 #[derive(Parser)]
-#[command(about = "Run bounded and isolated Unix developer tooling")]
+#[command(about = "Run a command in its own process group within a time budget")]
 struct Cli {
-    #[command(subcommand)]
-    action: Action,
-}
-
-#[derive(Subcommand)]
-enum Action {
-    /// Run a command in its own process group within a time budget.
-    Run {
-        #[arg(value_parser = clap::value_parser!(u32).range(1..))]
-        seconds: u32,
-        #[arg(last = true, required = true)]
-        command: Vec<OsString>,
-    },
-    /// Start a new session and replace this process with the command.
-    Session {
-        #[arg(last = true, required = true)]
-        command: Vec<OsString>,
-    },
-}
-
-fn command(args: &[OsString]) -> Command {
-    let mut builder = Command::new(&args[0]);
-    builder.args(&args[1..]);
-    builder
+    #[arg(value_parser = clap::value_parser!(u32).range(1..))]
+    seconds: u32,
+    #[arg(last = true, required = true)]
+    command: Vec<OsString>,
 }
 
 fn wait_for(child: &mut Child, duration: Duration) -> io::Result<Option<ExitStatus>> {
@@ -51,7 +31,8 @@ fn wait_for(child: &mut Child, duration: Duration) -> io::Result<Option<ExitStat
 }
 
 fn run_bounded(args: &[OsString], seconds: u32) -> Result<ExitCode> {
-    let mut command = command(args);
+    let mut command = Command::new(&args[0]);
+    command.args(&args[1..]);
     // The child only calls the async-signal-safe setsid syscall before exec.
     unsafe {
         command.pre_exec(|| setsid().map(|_| ()).map_err(Into::into));
@@ -74,18 +55,9 @@ fn run_bounded(args: &[OsString], seconds: u32) -> Result<ExitCode> {
     Ok(ExitCode::from(124))
 }
 
-fn run() -> Result<ExitCode> {
-    match Cli::parse().action {
-        Action::Run { seconds, command } => run_bounded(&command, seconds),
-        Action::Session { command: args } => {
-            setsid().context("create command session")?;
-            Err(command(&args).exec()).context("execute command in new session")
-        }
-    }
-}
-
 fn main() -> ExitCode {
-    match run() {
+    let cli = Cli::parse();
+    match run_bounded(&cli.command, cli.seconds) {
         Ok(code) => code,
         Err(error) => {
             eprintln!("process-guard: {error:#}");

@@ -10,7 +10,6 @@ BLUE FREAKS の開発・運用で使うコマンドラインツール集です�
 | App Store Connect のバージョンと提出手順を決める | [`asc-plan`](crates/asc-plan/README.md) |
 | Git の履歴から CI 検証済みの基準コミットを選ぶ | [`ci-baseline`](crates/ci-baseline/README.md) |
 | 変更パスと mise のタスクから CI の実行範囲を選ぶ | [`ci-scope`](crates/ci-scope/README.md) |
-| コード検索用のインデックスを更新する | [`codegraph-refresh`](crates/codegraph-refresh/README.md) |
 | 画面の経路と翻訳から Dart のタイトルとパンくずを生成する | [`dart-localized-routes`](crates/dart-localized-routes/README.md) |
 | SDK とソースに対応する Dart AOT スナップショットを再利用する | [`dart-snapshot-run`](crates/dart-snapshot-run/README.md) |
 | 移行と配備の各段階を順番に実行する | [`deployment-cutover`](crates/deployment-cutover/README.md) |
@@ -24,7 +23,6 @@ BLUE FREAKS の開発・運用で使うコマンドラインツール集です�
 | 検証したリビジョンを記録する | [`git-task-run`](crates/git-task-run/README.md) |
 | 依存キャッシュを共有して作業ツリーごとに Gradle を実行する | [`gradle-cache-test`](crates/gradle-cache-test/README.md) |
 | JavaScript の依存関係、評価順、ソースマップを調べる | [`js-bundle-inspect`](crates/js-bundle-inspect/README.md) |
-| ログやテスト結果から機密値を除いて記録する | [`log-evidence`](crates/log-evidence/README.md) |
 | SQL マイグレーションの追加順を Git の履歴と照合する | [`migration-order-check`](crates/migration-order-check/README.md) |
 | CI の OIDC トークンを使って HTTPS リクエストを送る | [`oidc-request`](crates/oidc-request/README.md) |
 | 既存クライアントと候補サーバーの API 互換性を判定する | [`openapi-compat`](crates/openapi-compat/README.md) |
@@ -38,7 +36,7 @@ BLUE FREAKS の開発・運用で使うコマンドラインツール集です�
 | PNG に透明でない画素があるか調べる | [`png-visible`](crates/png-visible/README.md) |
 | マイグレーション履歴と統合後のデータベースの差を調べる | [`postgres-migration-proof`](crates/postgres-migration-proof/README.md) |
 | 作業ツリーごとにローカル PostgreSQL を準備する | [`postgres-worktree`](crates/postgres-worktree/README.md) |
-| コマンドの実行時間とプロセスの分離を管理する | [`process-guard`](crates/process-guard/README.md) |
+| コマンドの実行時間を制限する | [`process-guard`](crates/process-guard/README.md) |
 | 変更の影響を受ける Dart パッケージのテストを実行する | [`pub-workspace-tests`](crates/pub-workspace-tests/README.md) |
 | 白背景と黒背景の画像から透過 WebP と制御用画像を生成する | [`raster-matte`](crates/raster-matte/README.md) |
 | 復旧計画と復元設定を検証する | [`recovery-check`](crates/recovery-check/README.md) |
