@@ -363,7 +363,7 @@ pub fn validate(
             problems.push(format!("Type {name} is declared but no event uses it."));
         }
     }
-    for (name, parameter) in registry {
+    for name in registry.keys() {
         check_name(name, "Parameter", policy, problems);
         if policy.reserved_parameter_names.contains(name) {
             problems.push(format!("Parameter {name} is reserved."));
@@ -373,28 +373,6 @@ pub fn validate(
                 "Parameter {name} is declared in parameters.json but no event uses it."
             ));
         }
-        if parameter.ga4_dimension
-            && catalog
-                .parameters
-                .default_parameters
-                .get(name)
-                .and_then(|name| contract.types.get(name.as_str()))
-                .is_some_and(|entry| matches!(entry.definition, Definition::Id(_)))
-        {
-            problems.push(format!(
-                "Parameter {name} is an identifier and cannot be a dimension."
-            ));
-        }
-    }
-    let count = registry
-        .values()
-        .filter(|entry| entry.ga4_dimension)
-        .count();
-    if count > policy.max_event_scoped_dimensions {
-        problems.push(format!(
-            "parameters.json registers {count} event-scoped dimensions; the limit is {}.",
-            policy.max_event_scoped_dimensions
-        ));
     }
 }
 

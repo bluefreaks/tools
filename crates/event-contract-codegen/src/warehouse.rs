@@ -70,32 +70,6 @@ pub fn columns(catalog: &Catalog, contract: &Contract<'_>, policy: &Policy) -> R
     Ok(format!("{}\n", yaml.strip_prefix("---\n").unwrap_or(&yaml)))
 }
 
-#[derive(Serialize)]
-struct Dimension<'a> {
-    description: &'a str,
-    display_name: &'a str,
-    parameter_name: &'a str,
-    scope: &'static str,
-}
-
-pub fn dimensions(catalog: &Catalog) -> Result<String> {
-    let mut dimensions: Vec<_> = catalog
-        .parameters
-        .parameters
-        .iter()
-        .filter_map(|(name, parameter)| {
-            parameter.ga4_dimension.then_some(Dimension {
-                description: &parameter.description,
-                display_name: name,
-                parameter_name: name,
-                scope: "EVENT",
-            })
-        })
-        .collect();
-    dimensions.sort_unstable_by_key(|dimension| dimension.parameter_name);
-    Ok(format!("{}\n", serde_json::to_string_pretty(&dimensions)?))
-}
-
 pub fn typescript(path: &Path, header: &str, constant: &str) -> Result<String> {
     let source = fs::read_to_string(path).with_context(|| format!("read {}", path.display()))?;
     let documents =

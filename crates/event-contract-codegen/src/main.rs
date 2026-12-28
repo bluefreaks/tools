@@ -51,8 +51,6 @@ struct Generate {
     #[arg(long)]
     columns_output: PathBuf,
     #[arg(long)]
-    dimensions_output: PathBuf,
-    #[arg(long)]
     warehouse_schema: PathBuf,
     #[arg(long)]
     warehouse_header: String,
@@ -194,7 +192,6 @@ fn generate(
         .with_context(|| format!("read {}", options.dart_template.display()))?;
     let dart_files = dart::render(catalog, contract, policy, &declarations);
     let columns = warehouse::columns(catalog, contract, policy)?;
-    let dimensions = warehouse::dimensions(catalog)?;
     let schema = warehouse::typescript(
         &options.warehouse_schema,
         &options.warehouse_header,
@@ -204,10 +201,6 @@ fn generate(
         (
             &options.columns_output,
             stage(&options.columns_output, &columns)?,
-        ),
-        (
-            &options.dimensions_output,
-            stage(&options.dimensions_output, &dimensions)?,
         ),
         (
             &options.warehouse_output,

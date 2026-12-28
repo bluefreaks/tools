@@ -104,10 +104,8 @@ pub struct Parameters {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Parameter {
     pub description: String,
-    pub ga4_dimension: bool,
     pub kind: Kind,
 }
 
@@ -141,7 +139,6 @@ pub struct Policy {
     pub reserved_parameter_names: BTreeSet<String>,
     pub reserved_prefixes: Vec<String>,
     pub max_event_names: usize,
-    pub max_event_scoped_dimensions: usize,
     pub max_parameters_per_event: usize,
     pub max_name_length: usize,
     pub max_value_length: usize,
