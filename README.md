@@ -37,7 +37,7 @@ BLUE FREAKS の開発・運用で使うコマンドラインツール集です�
 | PNG に透明でない画素があるか調べる | [`png-visible`](crates/png-visible/README.md) |
 | マイグレーション履歴と統合後のデータベースの差を調べる | [`postgres-migration-proof`](crates/postgres-migration-proof/README.md) |
 | 作業ツリーごとにローカル PostgreSQL を準備する | [`postgres-worktree`](crates/postgres-worktree/README.md) |
-| コマンドの実行時間、プロセス分離、ローカルポートを管理する | [`process-guard`](crates/process-guard/README.md) |
+| コマンドの実行時間とプロセスの分離を管理する | [`process-guard`](crates/process-guard/README.md) |
 | 変更の影響を受ける Dart パッケージのテストを実行する | [`pub-workspace-tests`](crates/pub-workspace-tests/README.md) |
 | 白背景と黒背景の画像から透過 WebP と制御用画像を生成する | [`raster-matte`](crates/raster-matte/README.md) |
 | 復旧計画と復元設定を検証する | [`recovery-check`](crates/recovery-check/README.md) |
@@ -53,7 +53,7 @@ BLUE FREAKS の開発・運用で使うコマンドラインツール集です�
 | 一時ディレクトリを分けてモデルごとに TLC を実行する | [`tlc-run`](crates/tlc-run/README.md) |
 | Zig で C ソースを WebAssembly に変換する | [`wasm-c-build`](crates/wasm-c-build/README.md) |
 | WebP が静止画か指定フレーム数以上の動画かを検査する | [`webp-frames-check`](crates/webp-frames-check/README.md) |
-| Xcode のビルド設定と成果物を検証する | [`xcode-build-tools`](crates/xcode-build-tools/README.md) |
+| Xcode のビルド設定と成果物を検証し、使い捨てのシミュレータでコマンドを実行する | [`xcode-build-tools`](crates/xcode-build-tools/README.md) |
 
 [Releases](https://github.com/bluefreaks/tools/releases) から環境 (Linux の ARM64 / x86_64、macOS の ARM64) に合う `tools-*.tar.gz` をダウンロードして展開します。使うコマンドを `PATH` の通った場所に置き、引数は `--help` で確認します。
 

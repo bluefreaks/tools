@@ -1,6 +1,5 @@
 use std::cmp::Reverse;
 use std::fs::{self, File};
-use std::io;
 use std::path::PathBuf;
 use std::process::Command as Process;
 
@@ -17,17 +16,6 @@ pub enum Command {
         simulator_only: bool,
         #[arg(long, allow_hyphen_values = true)]
         device: Option<String>,
-    },
-    /// Select an existing managed simulator or a compatible runtime and device type.
-    SelectSimulatorSlot {
-        #[arg(long)]
-        name: String,
-        #[arg(long)]
-        minimum: Option<String>,
-        #[arg(long)]
-        device_type: Option<String>,
-        #[arg(long)]
-        latest_runtime: bool,
     },
     /// Print the newest simulator test configuration within a products directory.
     LatestTestRun { directory: PathBuf },
@@ -79,8 +67,6 @@ type SimulatorDevices = serde_json::Map<String, serde_json::Value>;
 #[derive(Deserialize)]
 struct SimulatorList {
     devices: SimulatorDevices,
-    #[serde(default)]
-    runtimes: Vec<Runtime>,
 }
 
 #[derive(Deserialize)]
@@ -92,22 +78,6 @@ struct Simulator {
     udid: String,
     state: Option<String>,
     is_available: Option<bool>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Runtime {
-    identifier: String,
-    platform: String,
-    version: String,
-    is_available: bool,
-    #[serde(default)]
-    supported_device_types: Vec<DeviceType>,
-}
-
-#[derive(Deserialize)]
-struct DeviceType {
-    identifier: String,
 }
 
 struct Destination {
@@ -133,17 +103,6 @@ impl Command {
                 simulator_only,
                 device,
             } => select_destination(simulator_only, &device.unwrap_or_default()),
-            Self::SelectSimulatorSlot {
-                name,
-                minimum,
-                device_type,
-                latest_runtime,
-            } => select_slot(
-                &name,
-                minimum.as_deref(),
-                device_type.as_deref(),
-                latest_runtime,
-            ),
             Self::LatestTestRun { directory } => latest_test_run(directory),
         }
     }
@@ -283,91 +242,6 @@ fn select_destination(simulator_only: bool, device: &str) -> Result<()> {
             );
         }
     }
-    Ok(())
-}
-
-fn version(text: &str) -> Result<Vec<u32>> {
-    let mut parts: Vec<u32> = text
-        .split('.')
-        .map(str::parse)
-        .collect::<Result<_, _>>()
-        .with_context(|| format!("Invalid runtime version {text:?}"))?;
-    while parts.len() > 1 && parts.last() == Some(&0) {
-        parts.pop();
-    }
-    Ok(parts)
-}
-
-fn select_slot(
-    name: &str,
-    minimum: Option<&str>,
-    device_type: Option<&str>,
-    latest_runtime: bool,
-) -> Result<()> {
-    let minimum = minimum.map(version).transpose()?.unwrap_or_default();
-    let listing: SimulatorList = serde_json::from_reader(io::stdin().lock())?;
-    let mut runtimes = Vec::new();
-    for runtime in &listing.runtimes {
-        if runtime.is_available && runtime.platform == "iOS" {
-            let version = version(&runtime.version)?;
-            if version >= minimum {
-                runtimes.push((runtime, version));
-            }
-        }
-    }
-    if latest_runtime && let Some(latest) = runtimes.pop() {
-        runtimes.clear();
-        runtimes.push(latest);
-    }
-    let mut reusable = Vec::new();
-    let mut stale = Vec::new();
-    for (identifier, devices) in listing.devices {
-        for simulator in serde_json::from_value::<Vec<Simulator>>(devices)? {
-            if simulator.name != name {
-                continue;
-            }
-            ensure!(
-                !simulator.udid.is_empty() && !simulator.udid.contains([',', '|', '\n', '\r']),
-                "Invalid managed simulator identifier"
-            );
-            if simulator.is_available == Some(true)
-                && runtimes
-                    .iter()
-                    .any(|(runtime, _)| runtime.identifier == identifier)
-            {
-                reusable.push(simulator.udid);
-            } else {
-                stale.push(simulator.udid);
-            }
-        }
-    }
-    let (chosen, device_type, runtime) = if let Some((id, extras)) = reusable.split_first() {
-        stale.splice(0..0, extras.iter().cloned());
-        (id.as_str(), "", "")
-    } else {
-        let best = runtimes
-            .iter()
-            .filter_map(|(runtime, version)| {
-                let mut iphones = runtime.supported_device_types.iter().filter(|device| {
-                    device_type.map_or_else(
-                        || device.identifier.contains(".iPhone-"),
-                        |id| device.identifier == id,
-                    )
-                });
-                let first = iphones.next()?;
-                Some((
-                    1 + iphones.count(),
-                    version,
-                    runtime.identifier.as_str(),
-                    first.identifier.as_str(),
-                ))
-            })
-            .max();
-        best.map_or(("", "", ""), |(_, _, runtime, device)| {
-            ("", device, runtime)
-        })
-    };
-    println!("{chosen}|{device_type}|{runtime}|{}", stale.join(","));
     Ok(())
 }
 
