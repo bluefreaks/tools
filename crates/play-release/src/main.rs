@@ -1,4 +1,5 @@
 mod play;
+mod promote;
 
 use std::{
     fs,
@@ -13,7 +14,7 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use play::{DEFAULT_ORIGIN, Play, Release, Summary, decimal_version};
+use play::{DEFAULT_ORIGIN, Play, Release, decimal_version};
 
 #[derive(Parser)]
 #[command(about = "Verify and deliver Google Play release edits")]
@@ -70,23 +71,13 @@ struct ReleaseArgs {
     release_notes_file: Option<PathBuf>,
 }
 
-#[derive(Clone, Copy, PartialEq, ValueEnum)]
+#[derive(Clone, Copy, PartialEq, ValueEnum, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
 enum Mode {
     Stage,
     Submit,
     Halt,
     Release,
-}
-
-impl Mode {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Stage => "stage",
-            Self::Submit => "submit",
-            Self::Halt => "halt",
-            Self::Release => "release",
-        }
-    }
 }
 
 fn parse_version(version: &str) -> Result<String, String> {
@@ -165,13 +156,6 @@ fn poll(timeout: Duration, delay: Duration, mut done: impl FnMut() -> bool) -> b
         }
         thread::sleep(delay);
     }
-}
-
-fn summary_for(play: &Play, track: &str, version: &str) -> Result<Option<Summary>> {
-    Ok(play
-        .summaries(track)?
-        .into_iter()
-        .find(|s| s.contains(version)))
 }
 
 fn verify_digest(
@@ -302,163 +286,6 @@ struct Promotion<'a> {
     fraction: f64,
     dry_run: bool,
     notes: Option<Value>,
-}
-
-impl Promotion<'_> {
-    fn run(self) -> Result<Value> {
-        let play = self.play;
-        let ver = &self.release.version_code;
-        let id = play.create_edit()?;
-        let result = (|| {
-            ensure!(
-                play.retry(|| play.bundle(&id, ver))?.is_some(),
-                "versionCode {ver} has not been uploaded to Google Play yet"
-            );
-            let track = play.track(&id, self.track)?;
-            let mut releases = track.releases.unwrap_or_default();
-            match self.mode {
-                Mode::Stage | Mode::Submit => self.stage_or_submit(&id, &mut releases),
-                Mode::Halt => self.end_rollout(&id, &mut releases, "halted"),
-                Mode::Release => self.end_rollout(&id, &mut releases, "completed"),
-            }
-        })();
-        if result.is_err() {
-            play.remove_edit(&id);
-        }
-        result
-    }
-
-    fn receipt(&self, outcome: &str) -> Value {
-        json!({
-            "dryRun": self.dry_run,
-            "mode": self.mode.as_str(),
-            "outcome": outcome,
-            "track": self.track,
-            "versionCode": self.release.version_code,
-        })
-    }
-
-    fn end_rollout(&self, id: &str, releases: &mut Vec<Release>, status: &str) -> Result<Value> {
-        let release = releases
-            .iter_mut()
-            .find(|item| item.contains(&self.release.version_code))
-            .with_context(|| {
-                format!(
-                    "versionCode {} is not present on the {} track",
-                    self.release.version_code, self.track
-                )
-            })?;
-        if release.status_is(status) {
-            self.play.remove_edit(id);
-            let mut receipt = self.receipt(&format!("already-{status}"));
-            receipt["status"] = json!(status);
-            return Ok(receipt);
-        }
-        ensure!(
-            release.status_is("inProgress"),
-            "Expected an active rollout on {} for {}, found {}",
-            self.track,
-            self.release.version_code,
-            release.status.as_deref().unwrap_or("missing")
-        );
-        let mut receipt = self.receipt(if self.dry_run { "planned" } else { status });
-        receipt["status"] = json!(status);
-        if self.dry_run {
-            self.play.remove_edit(id);
-            return Ok(receipt);
-        }
-        if status == "completed" {
-            releases.retain(|item| !item.status_is("completed"));
-        }
-        for release in releases
-            .iter_mut()
-            .filter(|item| item.contains(&self.release.version_code))
-        {
-            if release.name.is_none() {
-                release.name = Some(self.release.release_name.clone());
-            }
-            if let Some(notes) = &self.notes {
-                release
-                    .metadata
-                    .insert("releaseNotes".into(), notes.clone());
-            }
-            if status == "completed" {
-                release.metadata.remove("userFraction");
-            }
-            release.status = Some(status.into());
-            release.version_codes = Some(vec![self.release.version_code.clone()]);
-        }
-        self.play.update_track(id, self.track, releases)?;
-        self.play.commit(id, false, || false)?;
-        Ok(receipt)
-    }
-
-    fn stage_or_submit(&self, id: &str, releases: &mut Vec<Release>) -> Result<Value> {
-        let desired = if self.mode == Mode::Stage {
-            "draft"
-        } else if self.fraction < 1.0 {
-            "inProgress"
-        } else {
-            "completed"
-        };
-        let fraction = (desired == "inProgress").then_some(self.fraction);
-        let exists = releases.iter().any(|item| {
-            item.contains(&self.release.version_code)
-                && item.status_is(desired)
-                && item.metadata.get("userFraction").and_then(Value::as_f64) == fraction
-        });
-        if self.mode == Mode::Submit
-            && exists
-            && let Some(existing) = summary_for(self.play, self.track, &self.release.version_code)?
-                .filter(|s| s.lifecycle_is("IN_REVIEW") || s.lifecycle_is("PUBLISHED"))
-        {
-            self.play.remove_edit(id);
-            let mut receipt = self.receipt("already-submitted");
-            receipt["status"] = json!(desired);
-            receipt["releaseLifecycleState"] = json!(existing.release_lifecycle_state);
-            return Ok(receipt);
-        }
-        ensure!(
-            self.fraction >= 1.0
-                || releases.iter().any(|item| {
-                    item.status_is("completed") && !item.contains(&self.release.version_code)
-                }),
-            "The {} track has no earlier completed release, and Google Play does not allow a staged rollout for the first release on a track. Use --rollout-fraction 1.0",
-            self.track
-        );
-        let payload = new_release(self.release, desired, self.notes.clone(), fraction);
-        if self.dry_run {
-            self.play.remove_edit(id);
-            let mut receipt = self.receipt("planned");
-            receipt["plannedRelease"] = json!(payload);
-            return Ok(receipt);
-        }
-        releases.retain(|item| {
-            !item.contains(&self.release.version_code)
-                && match desired {
-                    "draft" => !item.status_is("draft"),
-                    "inProgress" => item.status_is("completed"),
-                    _ => false,
-                }
-        });
-        releases.push(payload);
-        let updated = self.play.update_track(id, self.track, releases)?;
-        require_updated(updated, self.track, self.release, desired)?;
-        let held = self.play.commit(id, desired == "draft", || false)?;
-        let mut receipt = self.receipt(if self.mode == Mode::Stage {
-            "staged"
-        } else {
-            "submitted"
-        });
-        receipt["status"] = json!(desired);
-        if held {
-            receipt["changesNotSentForReview"] = json!(true);
-        }
-        if let Some(fraction) = fraction {
-            receipt["userFraction"] = json!(fraction);
-        }
-        Ok(receipt)
-    }
 }
 
 fn run(cli: Cli) -> Result<Value> {

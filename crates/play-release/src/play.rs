@@ -84,11 +84,15 @@ impl Summary {
         })
     }
 
-    pub fn lifecycle_is(&self, state: &str) -> bool {
-        self.release_lifecycle_state
-            .as_deref()
-            .and_then(|value| value.strip_prefix("RELEASE_LIFECYCLE_STATE_"))
-            == Some(state)
+    pub fn submitted(&self) -> bool {
+        matches!(
+            self.release_lifecycle_state.as_deref(),
+            Some(
+                "RELEASE_LIFECYCLE_STATE_IN_REVIEW"
+                    | "RELEASE_LIFECYCLE_STATE_APPROVED_NOT_PUBLISHED"
+                    | "RELEASE_LIFECYCLE_STATE_PUBLISHED"
+            )
+        )
     }
 }
 
