@@ -450,18 +450,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ci-scope"
-version = "0.0.0"
-dependencies = [
- "anyhow",
- "clap",
- "serde",
- "serde_json",
- "tempfile",
- "toml",
-]
-
-[[package]]
 name = "clang-sys"
 version = "1.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -768,17 +756,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "deployment-evidence"
-version = "0.0.0"
-dependencies = [
- "anyhow",
- "clap",
- "serde",
- "serde_json",
- "sha2 0.10.9",
-]
-
-[[package]]
 name = "deranged"
 version = "0.5.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -818,15 +795,6 @@ dependencies = [
  "serde_json",
  "toml",
  "walkdir",
-]
-
-[[package]]
-name = "diffy"
-version = "0.5.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3e3dc2f773b6aaa63b1a7684b8589f670a8a0146a510b74d23a401c882364b49"
-dependencies = [
- "hashbrown 0.17.2",
 ]
 
 [[package]]
@@ -4010,7 +3978,6 @@ dependencies = [
  "anyhow",
  "chrono",
  "clap",
- "hcl-edit",
  "serde",
  "serde_json",
  "tempfile",
@@ -4145,17 +4112,6 @@ dependencies = [
  "serde",
  "serde_json",
  "wait-timeout",
-]
-
-[[package]]
-name = "release-source"
-version = "0.0.0"
-dependencies = [
- "anyhow",
- "clap",
- "diffy",
- "serde",
- "serde_json",
 ]
 
 [[package]]

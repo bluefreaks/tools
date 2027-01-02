@@ -12,7 +12,7 @@ ci-baseline latest --repo example/widgets --branch main --workflow checks.yml \
   --compare-ref HEAD --compare-path .github/workflows
 ```
 
-- `base` は `--head` の先祖のうち、最新の有効な実行が成功した最初のコミットを返します。該当しないときは 40 桁のゼロを返します。`--invalidate-on-failure EVENT` は、指定イベントの最後の成否が失敗なら、それ以前の成功を無効にします。
+- `base` は `--head` の先祖のうち、最新の有効な実行が成功した最初のコミットを返します。該当しないときは 40 桁のゼロを返します。
 - `has` は指定 SHA の最新の有効な実行で指定ジョブが成功したかを `true` または `false` で返します。
 - `latest` は先祖を順に確認し、最新の有効な実行に指定ジョブの成功がある最初のコミットを返します。`--compare-ref` と `--compare-path` を指定すると、そのコミットと各 ref に対象ファイルの差がない場合に限り SHA を返します。該当しないときは標準出力が空になります。
 - 完了した指定イベントの実行が対象です。`--ignore` は繰り返せます。履歴の検索は直近の API 100 件と first-parent 最大 500 件が対象です。ジョブ一覧は全ページを読みます。

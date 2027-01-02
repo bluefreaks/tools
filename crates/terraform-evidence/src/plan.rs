@@ -19,7 +19,6 @@ enum Mode {
     Drift,
     Plan,
     Reconcile,
-    Recover,
 }
 
 #[derive(Parser)]
@@ -42,10 +41,6 @@ pub struct Args {
     backend: Vec<OsString>,
     #[arg(long, default_value = "5m")]
     lock_timeout: String,
-    #[arg(long, value_name = "NAME")]
-    published_env: Option<String>,
-    #[arg(long)]
-    public_output: String,
     #[arg(long)]
     output: PathBuf,
     #[arg(long)]
@@ -225,27 +220,6 @@ fn as_exit_code(status: std::process::ExitStatus) -> u8 {
 }
 
 fn report_drift(args: &Args, plan: Plan) -> Result<()> {
-    let output = super::command_output(
-        terraform(args).args(["output", "-json"]),
-        "terraform output",
-    )?;
-    let outputs: Value =
-        serde_json::from_slice(&output.stdout).context("invalid terraform output JSON")?;
-    let expected = outputs
-        .get(&args.public_output)
-        .and_then(|output| output.get("value"))
-        .and_then(Value::as_object);
-    let published: Option<Value> = args
-        .published_env
-        .as_ref()
-        .and_then(env::var_os)
-        .and_then(|value| serde_json::from_slice(value.as_encoded_bytes()).ok());
-    let published = published.as_ref().and_then(Value::as_object);
-    let parity = match expected {
-        None => "absent",
-        Some(value) if Some(value) == published => "match",
-        Some(_) => "mismatch",
-    };
     let rows: Vec<_> = plan
         .resource_drift
         .iter()
@@ -258,7 +232,7 @@ fn report_drift(args: &Args, plan: Plan) -> Result<()> {
         .collect::<Vec<_>>()
         .join(", ");
     let mut summary = format!(
-        "### Terraform drift ({})\n\n- Out-of-band drift: `{count}`\n- Manifest parity: `{parity}`",
+        "### Terraform drift ({})\n\n- Out-of-band drift: `{count}`",
         args.environment
     );
     use std::fmt::Write as _;
@@ -277,33 +251,11 @@ fn report_drift(args: &Args, plan: Plan) -> Result<()> {
             row.actions()
         )?;
     }
-    if parity == "mismatch" {
-        let expected = expected.context("missing expected manifest")?;
-        let mut keys: Vec<_> = expected
-            .keys()
-            .chain(published.into_iter().flat_map(|map| map.keys()))
-            .collect();
-        keys.sort_unstable();
-        keys.dedup();
-        let differing = keys
-            .into_iter()
-            .filter(|key| expected.get(*key) != published.and_then(|map| map.get(*key)))
-            .map(|key| format!("`{key}`"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        write!(summary, "\n- Differing keys: {differing}")?;
-    }
     append(&args.summary, &summary)?;
-    if parity == "absent" {
-        println!(
-            "::notice::{} absent in {}",
-            args.public_output, args.environment
-        );
-    }
-    if count > 0 || parity == "mismatch" {
+    if count > 0 {
         set_output(args, "drift_detected", true)?;
         bail!(
-            "Terraform drift in {} (drift={count}, manifest={parity}) {addresses}",
+            "Terraform drift in {} (drift={count}) {addresses}",
             args.environment
         );
     }
@@ -385,11 +337,6 @@ pub fn run(args: Args) -> Result<u8> {
                 .map(|change| change.address.clone())
                 .collect::<BTreeSet<_>>();
             show_changes(&args, plan)?;
-            ensure!(
-                args.mode != Mode::Recover,
-                "Unfinished write and non-empty plan in {}.",
-                args.environment
-            );
             let graph = super::command_output(
                 terraform(&args).args(["graph", "-type=plan"]),
                 "terraform graph",

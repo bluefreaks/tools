@@ -15,7 +15,6 @@ mod config;
 mod http;
 mod notification;
 mod parity;
-mod pin;
 mod plan;
 
 #[derive(Parser)]
@@ -65,21 +64,6 @@ enum Command {
         api_version: Option<String>,
         #[arg(long)]
         summary: Option<PathBuf>,
-    },
-    /// Pin an image digest in a labeled HCL block and desired-state JSON.
-    PinImage {
-        #[arg(long)]
-        digest: String,
-        #[arg(long)]
-        hcl: PathBuf,
-        #[arg(long)]
-        hcl_key: String,
-        #[arg(long)]
-        hcl_block: String,
-        #[arg(long)]
-        hcl_label: String,
-        #[arg(long)]
-        desired: PathBuf,
     },
 }
 
@@ -190,13 +174,5 @@ fn main() -> Result<()> {
             }
             notification::status(drift, breached)
         }
-        Command::PinImage {
-            digest,
-            hcl,
-            hcl_key,
-            hcl_block,
-            hcl_label,
-            desired,
-        } => pin::update(&digest, &hcl, &desired, &hcl_block, &hcl_label, &hcl_key),
     }
 }

@@ -1,6 +1,4 @@
 use std::{
-    env,
-    ffi::{OsStr, OsString},
     fs::File,
     io::{Read, Seek, SeekFrom, Write},
     path::PathBuf,
@@ -16,24 +14,6 @@ use serde_json::{Value, json};
 use wait_timeout::ChildExt;
 
 use crate::review::Pending;
-
-#[derive(Parser)]
-pub struct Publish {
-    #[arg(long)]
-    repo: String,
-    #[arg(long)]
-    environment: String,
-    #[arg(long)]
-    name: String,
-    #[arg(long)]
-    receipt: PathBuf,
-    #[arg(long)]
-    previous_env: String,
-    #[arg(long)]
-    token_env: String,
-    #[arg(long)]
-    api_version: String,
-}
 
 #[derive(Parser)]
 pub struct Record {
@@ -74,7 +54,7 @@ pub struct Deployment {
     pub sha: String,
     task: String,
     #[serde(default)]
-    payload: Value,
+    pub payload: Value,
 }
 
 impl Deployment {
@@ -210,71 +190,6 @@ pub fn read(version: &str, arguments: &[&str]) -> Result<String> {
         }
     }
     anyhow::bail!("GitHub read failed")
-}
-
-pub fn environment_token(name: &str) -> Result<OsString> {
-    env::var_os(name)
-        .filter(|token| !token.is_empty())
-        .context("missing GitHub Environment token")
-}
-
-pub fn environment_variable(
-    version: &str,
-    repo: &str,
-    environment: &str,
-    name: &str,
-    token: &OsStr,
-) -> Result<String> {
-    let endpoint = format!("repos/{repo}/environments/{environment}/variables/{name}");
-    output(
-        api(version)
-            .args([&endpoint, "--jq", ".value"])
-            .env("GH_TOKEN", token)
-            .stdin(Stdio::null()),
-    )
-}
-
-pub fn publish(args: Publish) -> Result<()> {
-    let receipt = super::read_json(&args.receipt)?;
-    let manifest = receipt
-        .get("manifest")
-        .and_then(Value::as_object)
-        .context("receipt has no object manifest")?;
-    let previous: Option<Value> = env::var(&args.previous_env)
-        .ok()
-        .and_then(|value| serde_json::from_str(&value).ok());
-    let token = environment_token(&args.token_env)?;
-    if previous.as_ref().and_then(Value::as_object) != Some(manifest) {
-        let serialized = format!("{}\n", serde_json::to_string(manifest)?);
-        let mut command = Command::new("gh");
-        command
-            .args([
-                "variable",
-                "set",
-                &args.name,
-                "--env",
-                &args.environment,
-                "--repo",
-                &args.repo,
-            ])
-            .env("GH_TOKEN", &token)
-            .stdin(Stdio::from(file_with_input(serialized.as_bytes())?));
-        let status = command.status().context("could not run gh variable set")?;
-        ensure!(status.success(), "gh variable set exited {status}");
-    }
-    let published = environment_variable(
-        &args.api_version,
-        &args.repo,
-        &args.environment,
-        &args.name,
-        &token,
-    )?;
-    let stored: Value = serde_json::from_str(&published).context("stored manifest is invalid")?;
-    ensure!(
-        stored.as_object() == Some(manifest),
-        "Stored manifest mismatch"
-    );
-    Ok(())
 }
 
 pub fn record(args: Record) -> Result<()> {

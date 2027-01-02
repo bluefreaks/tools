@@ -4,7 +4,7 @@ Terraform の保存済みプラン、公開出力、GitHub の適用記録を扱
 
 ```sh
 terraform-evidence plan --environment demo --mode plan --plan /tmp/demo.tfplan \
-  --cache /tmp/providers --public-output public_settings \
+  --cache /tmp/providers \
   --output /tmp/step-output --summary /tmp/summary
 terraform output -json | terraform-evidence manifest --fixture examples.json \
   --environment demo --output-name public_settings --reject-key '(?i)secret' \
@@ -13,11 +13,11 @@ terraform output -json | terraform-evidence manifest --fixture examples.json \
 
 `sources-satisfied` は標準入力に JSON 配列のパス指定を受け取り、適用済みリビジョンが対象を満たすか `true` または `false` を出力します。`check-receipt` は標準入力に `receipt`（`id`、`ref`、`sha`）と `intent_id` を受け取り、新しい書き込みの保留と適用記録の Git 履歴を検証します。
 
-`check-inputs` は標準入力の `manifest` オブジェクトに含まれる文字列の値を、GitHub Environment に公開された値と照合します。公開側にだけある項目は許容します。適用記録より新しい書き込み要求、値の差分、読取エラーは終了コード 1 を返します。Deployments の認証は `gh` に従い、Environment 変数の読取に使うトークンの環境変数名は `--manifest-token-env` で指定します。
+`check-inputs` は標準入力の `manifest` オブジェクトに含まれる文字列の値を、最後に成功した適用記録の値と照合します。記録にだけある項目は許容します。適用記録より新しい書き込み要求、値の差分、読取エラーは終了コード 1 を返します。認証は `gh` に従います。
 
 各サブコマンドの引数は `terraform-evidence <command> --help` を参照してください。対象のルート、CI 判定、適用記録の名前、分類ポリシー、認証環境は呼び出し元が指定します。Terraform、Git、GitHub CLI は使用するサブコマンドに応じて PATH に必要です。
 
-`plan` は実行結果を出力ファイルに書き込みます。ドリフト、承認のない変更、復旧時の未適用差分は終了コード 1 を返します。Terraform のプランが失敗した場合はその終了コードを返します。ほかの処理エラーは 1、成功は 0 です。
+`plan` は実行結果を出力ファイルに書き込みます。ドリフト、承認のない変更は終了コード 1 を返します。Terraform のプランが失敗した場合はその終了コードを返します。ほかの処理エラーは 1、成功は 0 です。
 
 変更のあるプランは、`--mode plan` と `--mode reconcile` のどちらでも `--review-program` に渡して審査します。審査プログラムは標準入力から `terraform show -json` の内容を受け取ります。そこには、各リソースとルート出力が読むリソースの一覧 `dependencies` を加えてあります。返す JSON は次の形です。
 

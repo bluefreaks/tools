@@ -9,11 +9,9 @@ BLUE FREAKS の開発・運用で使うコマンドラインツール集です�
 | Flutter の翻訳ファイルやキーの不足を見つける | [`arb-check`](crates/arb-check/README.md) |
 | App Store Connect のバージョンと提出手順を決める | [`asc-plan`](crates/asc-plan/README.md) |
 | Git の履歴から CI 検証済みの基準コミットを選ぶ | [`ci-baseline`](crates/ci-baseline/README.md) |
-| 変更パスと mise のタスクから CI の実行範囲を選ぶ | [`ci-scope`](crates/ci-scope/README.md) |
 | 画面の経路と翻訳から Dart のタイトルとパンくずを生成する | [`dart-localized-routes`](crates/dart-localized-routes/README.md) |
 | SDK とソースに対応する Dart AOT スナップショットを再利用する | [`dart-snapshot-run`](crates/dart-snapshot-run/README.md) |
 | 移行と配備の各段階を順番に実行する | [`deployment-cutover`](crates/deployment-cutover/README.md) |
-| 配備時の入力と記録を照合する | [`deployment-evidence`](crates/deployment-evidence/README.md) |
 | デザイントークンを検査して CSS やソースに変換する | [`design-token-compile`](crates/design-token-compile/README.md) |
 | 廃止の予定と、Gradle の依存関係検証を照合する | [`dev-contract-check`](crates/dev-contract-check/README.md) |
 | 多言語文書の公開版を照合し改訂を記録する | [`document-revisions`](crates/document-revisions/README.md) |
@@ -43,7 +41,6 @@ BLUE FREAKS の開発・運用で使うコマンドラインツール集です�
 | 配備用の依存アーカイブを作成しファイルのハッシュを記録する | [`release-artifact`](crates/release-artifact/README.md) |
 | Git タグの履歴と配備先ごとの変更根拠を集計する | [`release-provenance`](crates/release-provenance/README.md) |
 | GitHub のタグとリリースを照合し必要な場合に作成する | [`release-ref`](crates/release-ref/README.md) |
-| 指定したリビジョンの変更行と由来を調べる | [`release-source`](crates/release-source/README.md) |
 | Git で管理する文書、文言、ファイル、コミットを検査する | [`repo-check`](crates/repo-check/README.md) |
 | 移行 SQL とトランザクション境界を Squawk で検査する | [`squawk-migration-check`](crates/squawk-migration-check/README.md) |
 | SVG の曲線を Dart のソースに変換する | [`svg-path-pack`](crates/svg-path-pack/README.md) |

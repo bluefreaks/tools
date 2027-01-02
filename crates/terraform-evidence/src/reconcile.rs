@@ -18,7 +18,6 @@ enum Mode {
     Preview,
     Prepare,
     Confirm,
-    Recover,
 }
 
 #[derive(Parser)]
@@ -66,7 +65,6 @@ struct State {
     applied: Option<Applied>,
     /// The last revision a record covers in full
     complete: Option<String>,
-    has_intent: bool,
 }
 
 struct Applied {
@@ -130,11 +128,7 @@ fn state(args: &Args, environment: &str) -> Result<State> {
             break;
         }
     }
-    Ok(State {
-        applied,
-        complete,
-        has_intent: intent.is_some(),
-    })
+    Ok(State { applied, complete })
 }
 
 fn converged(
@@ -203,10 +197,6 @@ pub fn run(args: Args) -> Result<()> {
             && !inputs_unchanged(Path::new("."), &candidate, &tip, &paths.checkout)?)
     {
         return notice(superseded);
-    }
-    if args.mode == Mode::Recover && (!current_state.has_intent || current_state.applied.is_some())
-    {
-        return Ok(());
     }
     if !verdict(&args, &candidate)? {
         return notice("No Terraform CI verdict.");

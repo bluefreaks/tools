@@ -4,10 +4,7 @@ use anyhow::{Context, Result, ensure};
 use clap::Parser;
 use serde_json::Value;
 
-use crate::{
-    github::{Deployments, environment_token, environment_variable},
-    sources::write_pending,
-};
+use crate::{github::Deployments, sources::write_pending};
 
 #[derive(Parser)]
 pub struct Args {
@@ -21,10 +18,6 @@ pub struct Args {
     receipt_task: String,
     #[arg(long)]
     intent_task: String,
-    #[arg(long)]
-    manifest_name: String,
-    #[arg(long)]
-    manifest_token_env: String,
     #[arg(long)]
     api_version: String,
 }
@@ -40,35 +33,29 @@ pub fn run(args: Args) -> Result<()> {
         expected.values().all(Value::is_string),
         "build-time Terraform inputs contain a non-string value"
     );
-    let token = environment_token(&args.manifest_token_env)?;
     let deployments = Deployments {
         repo: &args.repo,
         version: &args.api_version,
         environment: &args.environment,
         actor: &args.actor,
     };
-    // Reading the receipt after the manifest could pair stale inputs with a newer success.
-    let mut receipt_id = None;
+    let mut receipt = None;
     for record in deployments.records(&args.receipt_task)? {
         if deployments.succeeded(record.id)? {
-            receipt_id = Some(record.id);
+            receipt = Some(record);
             break;
         }
     }
-    let published: Value = serde_json::from_str(&environment_variable(
-        &args.api_version,
-        &args.repo,
-        &args.environment,
-        &args.manifest_name,
-        &token,
-    )?)
-    .context("invalid published Terraform manifest JSON")?;
-    let published = published
-        .as_object()
-        .context("published Terraform manifest is not an object")?;
+    let receipt = receipt
+        .with_context(|| format!("no applied Terraform revision in {}", args.environment))?;
+    let applied = receipt
+        .payload
+        .get("manifest")
+        .and_then(Value::as_object)
+        .context("Terraform deployment record has no object manifest")?;
     let mut changed = expected
         .iter()
-        .filter(|(key, value)| published.get(*key) != Some(*value))
+        .filter(|(key, value)| applied.get(*key) != Some(*value))
         .map(|(key, _)| key.as_str())
         .collect::<Vec<_>>();
     changed.sort_unstable();
@@ -84,10 +71,10 @@ pub fn run(args: Args) -> Result<()> {
         .first()
         .map(|record| record.id);
     ensure!(
-        !write_pending(receipt_id, intent_id),
+        !write_pending(Some(receipt.id), intent_id),
         "Terraform write pending ({} > {}) in {}.",
         intent_id.unwrap_or(0),
-        receipt_id.unwrap_or(0),
+        receipt.id,
         args.environment
     );
     Ok(())

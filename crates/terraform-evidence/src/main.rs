@@ -35,12 +35,10 @@ enum Operation {
     SourcesSatisfied(sources::Compare),
     /// Check receipt ancestry and a pending write fence using receipt metadata on stdin
     CheckReceipt(sources::ReceiptArgs),
-    /// Verify the build-time Terraform manifest on stdin and check for a pending write
+    /// Compare the build-time Terraform manifest on stdin with the newest receipt and check for a pending write
     CheckInputs(check_inputs::Args),
     /// Validate a single public Terraform output from terraform output -json
     Manifest(manifest::Args),
-    /// Publish a public manifest in a GitHub environment and verify its stored value
-    Publish(github::Publish),
     /// Record a deployment with an optional verified-success status
     Record(github::Record),
 }
@@ -86,7 +84,6 @@ fn main() -> ExitCode {
         Operation::CheckReceipt(args) => sources::receipt(args).map(|()| 0),
         Operation::CheckInputs(args) => check_inputs::run(args).map(|()| 0),
         Operation::Manifest(args) => manifest::run(args).map(|()| 0),
-        Operation::Publish(args) => github::publish(args).map(|()| 0),
         Operation::Record(args) => github::record(args).map(|()| 0),
     };
     match result {

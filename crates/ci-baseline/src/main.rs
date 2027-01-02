@@ -28,8 +28,6 @@ enum Mode {
         workflow: Workflow,
         #[arg(long, value_parser = parse_sha)]
         head: String,
-        #[arg(long)]
-        invalidate_on_failure: Option<String>,
     },
     /// Print whether the latest eligible run for a SHA has a successful job.
     Has {
@@ -95,29 +93,13 @@ struct Job {
 fn main() -> Result<()> {
     let Cli { root, command } = Cli::parse();
     match command {
-        Mode::Base {
-            workflow,
-            head,
-            invalidate_on_failure,
-        } => {
+        Mode::Base { workflow, head } => {
             let ancestors = first_parents(&root, &format!("{head}^"))?;
             let runs = workflow.runs(None)?;
-            let cutoff = invalidate_on_failure.as_ref().and_then(|event| {
-                runs.iter()
-                    .filter(|run| {
-                        run.event == *event
-                            && matches!(run.conclusion.as_deref(), Some("success" | "failure"))
-                    })
-                    .max_by_key(|run| run.id)
-                    .filter(|run| !run.success())
-                    .map(|run| run.id)
-            });
             let latest = workflow.latest_per_sha(&runs);
-            let baseline = ancestors.iter().find(|sha| {
-                latest
-                    .get(sha.as_str())
-                    .is_some_and(|run| run.success() && cutoff.is_none_or(|id| run.id > id))
-            });
+            let baseline = ancestors
+                .iter()
+                .find(|sha| latest.get(sha.as_str()).is_some_and(|run| run.success()));
             println!(
                 "{}",
                 baseline.map_or("0000000000000000000000000000000000000000", String::as_str)
