@@ -31,21 +31,14 @@ impl Docker {
             built: false,
             container_id: scratch.join("container.id"),
         };
-        let tar = scratch.join("source.tar");
         capture(
             Command::new("git")
-                .args(["--no-replace-objects", "archive", "-o"])
-                .arg(&tar)
-                .arg(source)
+                .arg("--no-replace-objects")
+                .arg(format!("--work-tree={}", scratch.display()))
+                .args(["checkout", source, "--"])
                 .arg(context)
-                .args(&args.archive),
-        )?;
-        capture(
-            Command::new("tar")
-                .arg("-xf")
-                .arg(&tar)
-                .arg("-C")
-                .arg(scratch),
+                .args(&args.archive)
+                .env("GIT_INDEX_FILE", scratch.join("source.index")),
         )?;
         let mut build = Command::new("docker");
         build.args(["build", "--quiet", "--tag", &docker.image]);

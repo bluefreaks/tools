@@ -120,10 +120,6 @@ impl Runtime {
         result.with_context(|| format!("{operation} failed"))
     }
 
-    pub fn cancel(&self) {
-        self.input.lock().unwrap().take();
-    }
-
     pub fn finish(mut self) -> Result<()> {
         self.input.get_mut().unwrap().take();
         let status = self.child.wait().context("Waiting for migration runtime")?;

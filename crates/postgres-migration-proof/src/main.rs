@@ -1,6 +1,5 @@
 mod compact;
 mod runtime;
-mod seeded;
 
 use anyhow::{Result, ensure};
 use clap::{Args, Parser, Subcommand};
@@ -34,7 +33,6 @@ struct RuntimeArgs {
 #[derive(Subcommand)]
 enum Proof {
     Compact(Box<compact::Compact>),
-    Seeded(seeded::Seeded),
 }
 
 #[derive(Deserialize, Serialize)]
@@ -61,7 +59,6 @@ fn main() {
         }
         match args.proof {
             Proof::Compact(proof) => proof.run(&args.runtime),
-            Proof::Seeded(proof) => proof.run(&args.runtime),
         }
     })();
     if let Err(error) = &result {
