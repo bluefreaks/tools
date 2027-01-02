@@ -7,7 +7,7 @@ BLUE FREAKS の開発・運用で使うコマンドラインツール集です�
 | Android App Bundle の 16 KiB ページ向け ELF 配置を検査する | [`aab-check`](crates/aab-check/README.md) |
 | Android の統合済みマニフェストを検査する | [`android-manifest-check`](crates/android-manifest-check/README.md) |
 | Flutter の翻訳ファイルやキーの不足を見つける | [`arb-check`](crates/arb-check/README.md) |
-| App Store Connect のバージョンと提出手順を決める | [`asc-plan`](crates/asc-plan/README.md) |
+| TestFlight のメタデータ変更を計画する | [`asc-plan`](crates/asc-plan/README.md) |
 | Git の履歴から CI 検証済みの基準コミットを選ぶ | [`ci-baseline`](crates/ci-baseline/README.md) |
 | 画面の経路と翻訳から Dart のタイトルとパンくずを生成する | [`dart-localized-routes`](crates/dart-localized-routes/README.md) |
 | SDK とソースに対応する Dart AOT スナップショットを再利用する | [`dart-snapshot-run`](crates/dart-snapshot-run/README.md) |
