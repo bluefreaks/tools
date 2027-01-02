@@ -1,7 +1,6 @@
 mod git;
 mod hygiene;
 mod secrets;
-mod terms;
 mod trailer;
 
 use std::{fs, path::Path, process::ExitCode};
@@ -11,7 +10,7 @@ use clap::{Parser, Subcommand};
 use serde::de::DeserializeOwned;
 
 #[derive(Parser)]
-#[command(about = "Validate repository files, terminology, commit metadata, and secret scan scope")]
+#[command(about = "Validate repository files, commit metadata, and secret scan scope")]
 struct Cli {
     #[command(subcommand)]
     command: Check,
@@ -23,8 +22,6 @@ enum Check {
     Hygiene(hygiene::Args),
     /// Run Gitleaks over the selected Git range, index, or working tree.
     Secrets(secrets::Args),
-    /// Check source and localization copy against terminology rules.
-    Terms(terms::Args),
     /// Verify commit message rules in a file or a commit range.
     Trailers(trailer::Args),
 }
@@ -51,7 +48,6 @@ fn run(check: Check) -> Result<bool> {
     match check {
         Check::Hygiene(args) => hygiene::run(args),
         Check::Secrets(args) => secrets::run(args),
-        Check::Terms(args) => terms::run(args),
         Check::Trailers(args) => trailer::run(args),
     }
 }

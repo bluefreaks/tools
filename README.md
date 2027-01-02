@@ -41,7 +41,7 @@ BLUE FREAKS の開発・運用で使うコマンドラインツール集です�
 | 配備用の依存アーカイブを作成しファイルのハッシュを記録する | [`release-artifact`](crates/release-artifact/README.md) |
 | Git タグの履歴と配備先ごとの変更根拠を集計する | [`release-provenance`](crates/release-provenance/README.md) |
 | GitHub のタグとリリースを照合し必要な場合に作成する | [`release-ref`](crates/release-ref/README.md) |
-| Git で管理する文書、文言、ファイル、コミットを検査する | [`repo-check`](crates/repo-check/README.md) |
+| Git で管理する文書、ファイル、コミットを検査する | [`repo-check`](crates/repo-check/README.md) |
 | 移行 SQL とトランザクション境界を Squawk で検査する | [`squawk-migration-check`](crates/squawk-migration-check/README.md) |
 | SVG の曲線を Dart のソースに変換する | [`svg-path-pack`](crates/svg-path-pack/README.md) |
 | プロバイダを共有して Terraform を初期化・検証する | [`terraform-check`](crates/terraform-check/README.md) |
